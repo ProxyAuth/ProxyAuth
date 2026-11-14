@@ -1779,11 +1779,13 @@ fn pending() -> &'static dashmap::DashMap<String, Pending> {
     PENDING.get_or_init(dashmap::DashMap::new)
 }
 
-fn random_bytes<const N: usize>() -> [u8; N] {
+fn random_bytes<const N: usize>() -> Result<[u8; N], ring::error::Unspecified> {
     use ring::rand::SecureRandom;
-    let mut b = [0u8; N];
-    let _ = ring::rand::SystemRandom::new().fill(&mut b);
-    b
+
+    let mut bytes = [0u8; N];
+    ring::rand::SystemRandom::new().fill(&mut bytes)?;
+
+    Ok(bytes)
 }
 
 /// Enregistre une vérification ; renvoie son jeton et sa clé.
