@@ -114,7 +114,6 @@ mod tests {
                 let config = load_config(path.to_str().unwrap());
                 assert_eq!(config.users[ADMIN].username, "admin");
                 assert_eq!(config.users[BOB].username, "bob");
-                proxyauth::token::vault::init(&config).expect("initialise the token vault");
                 config
             })
             .clone()

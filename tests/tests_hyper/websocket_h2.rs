@@ -10,7 +10,7 @@ use http_body_util::Empty;
 use hyper::body::Bytes;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use proxyauth::config::config::{AppConfig, AppState, RouteConfig, load_config};
-use proxyauth::hyper_web::server::{ConnProtocol, trigger_shutdown};
+use proxyauth::hyper_web::server::ConnProtocol;
 use proxyauth::hyper_web::{App, HttpServer, web};
 use proxyauth::network::proxy::global_proxy;
 use proxyauth::network::stats::RequestStats;
@@ -68,7 +68,7 @@ fn config(port: u16) -> Arc<AppConfig> {
     });
     std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
     let config = load_config(path.to_str().unwrap());
-    proxyauth::token::vault::init(&config).expect("initialise the token vault");
+
     config
 }
 
@@ -162,6 +162,7 @@ async fn websocket_over_http1_and_http2() {
     .listen_protocol(lst, ConnProtocol::Auto)
     .unwrap()
     .run();
+    let server_handle = server.handle().clone();
     let server = tokio::spawn(server);
 
     // ── HTTP/1.1 ─────────────────────────────────────────────────
@@ -216,7 +217,7 @@ async fn websocket_over_http1_and_http2() {
     // Toutes les WebSocket sont fermées : l'arrêt gracieux ne doit pas
     // attendre son délai maximal (30 s).
     let t0 = std::time::Instant::now();
-    trigger_shutdown();
+    server_handle.shutdown();
     tokio::time::timeout(Duration::from_secs(40), server)
         .await
         .expect("server must stop")

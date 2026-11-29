@@ -61,7 +61,7 @@ mod tests {
                 });
                 std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
                 let config = load_config(path.to_str().unwrap());
-                proxyauth::token::vault::init(&config).expect("initialise the token vault");
+
                 config
             })
             .clone()

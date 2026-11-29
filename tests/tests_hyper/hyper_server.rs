@@ -6,7 +6,7 @@
 
 use proxyauth::hyper_web::dev::{Middleware, Next, ServiceFuture, ServiceRequest};
 use proxyauth::hyper_web::http::{Method, header};
-use proxyauth::hyper_web::server::trigger_shutdown;
+
 use proxyauth::hyper_web::{App, HttpRequest, HttpResponse, HttpServer, web};
 use std::io::Write;
 use std::net::TcpListener;
@@ -118,9 +118,11 @@ async fn hyper_server_end_to_end() {
     .listen_rustls_0_23(tls, self_signed())
     .unwrap()
     .run();
+    let server_handle = server.handle().clone();
     let server = tokio::spawn(server);
 
     let base = format!("http://127.0.0.1:{plain_port}");
+    let _ = server_handle;
     let h1 = reqwest::Client::builder().http1_only().build().unwrap();
 
     // Routage + app_data + ordre des middlewares (dernier wrap = extérieur).
@@ -268,7 +270,7 @@ async fn hyper_server_end_to_end() {
         tokio::spawn(async move { h1.get(format!("{base}/slow")).send().await })
     };
     tokio::time::sleep(Duration::from_millis(200)).await;
-    trigger_shutdown();
+    server_handle.shutdown();
     let r = pending.await.unwrap().unwrap();
     assert_eq!(r.text().await.unwrap(), "slow done");
 
@@ -280,6 +282,7 @@ async fn hyper_server_end_to_end() {
 
     // Plus personne n'écoute.
     assert!(h1.get(format!("{base}/hello")).send().await.is_err());
+
 
     let _ = Method::GET;
 }

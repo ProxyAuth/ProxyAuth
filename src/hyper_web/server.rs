@@ -25,7 +25,6 @@ use http::{Request, Response, Uri, Version};
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
-use once_cell::sync::Lazy;
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
@@ -33,10 +32,10 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, error, info, warn};
 
 /// Futur d'upgrade côté client (WebSocket), posé dans les extensions de
@@ -65,13 +64,23 @@ const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 // ─── Signal d'arrêt global ───────────────────────────────────────────
 
-static SHUTDOWN: Lazy<watch::Sender<bool>> = Lazy::new(|| watch::channel(false).0);
+/// Levé quand SIGINT ou SIGTERM est reçu (signal handler). Tous les
+/// serveurs du processus arrêtent alors leurs accepteurs et drainent
+/// leurs connexions en cours.
+static SIGNAL_RECEIVED: AtomicBool = AtomicBool::new(false);
 static SIGNALS: std::sync::Once = std::sync::Once::new();
 
-/// Déclenche l'arrêt gracieux de tous les serveurs du processus.
-pub fn trigger_shutdown() {
-    let _ = SHUTDOWN.send(true);
+/// Attend que le signal d'arrêt soit déclenché sur l'instance de
+/// serveur, ou qu'un signal SIGINT/SIGTERM soit reçu.
+async fn wait_shutdown(shutdown: &AtomicBool) {
+    loop {
+        if shutdown.load(Ordering::Acquire) || SIGNAL_RECEIVED.load(Ordering::SeqCst) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
+
 
 fn install_signal_handlers() {
     SIGNALS.call_once(|| {
@@ -96,7 +105,7 @@ fn install_signal_handlers() {
                 let _ = tokio::signal::ctrl_c().await;
                 info!("Ctrl-C received, starting graceful shutdown");
             }
-            trigger_shutdown();
+            SIGNAL_RECEIVED.store(true, Ordering::SeqCst);
 
             // Second signal pendant l'arrêt : on n'attend plus rien.
             #[cfg(unix)]
@@ -343,6 +352,8 @@ where
             }
         };
 
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server_handle = ServerHandle { shutdown: shutdown.clone() };
         if let Some(mut siblings) = per_worker {
             // Worker 0 reprend les sockets d'origine.
             let mut sets: Vec<Vec<std::net::TcpListener>> = Vec::with_capacity(n);
@@ -353,15 +364,17 @@ where
                 let opts = self.opts.clone();
                 let cfg = listener_cfg.clone();
                 let load = load.clone();
+                let shutdown_for_worker = shutdown.clone();
                 let (tx, rx) = oneshot::channel::<io::Result<()>>();
                 let spawned = std::thread::Builder::new()
                     .name(format!("proxyauth-worker-{idx}"))
                     .spawn(move || {
-                        let res = run_worker(idx, factory, Source::Listeners(set), cfg, load, opts);
+                        let res =
+                            run_worker(idx, factory, Source::Listeners(set), cfg, load, opts, shutdown_for_worker);
                         let _ = tx.send(res);
                     });
                 if let Err(e) = spawned {
-                    return Server::failed(e);
+                    return Server::failed(e, ServerHandle { shutdown: shutdown.clone() });
                 }
                 done.push(rx);
             }
@@ -374,16 +387,18 @@ where
                 let opts = self.opts.clone();
                 let cfg = listener_cfg.clone();
                 let load = load.clone();
+                let shutdown_for_worker = shutdown.clone();
                 let (tx, rx) = oneshot::channel::<io::Result<()>>();
                 let spawned = std::thread::Builder::new()
                     .name(format!("proxyauth-worker-{idx}"))
                     .spawn(move || {
-                        let res =
-                            run_worker(idx, factory, Source::Channel(conn_rx), cfg, load, opts);
+                        let res = run_worker(
+                            idx, factory, Source::Channel(conn_rx), cfg, load, opts, shutdown_for_worker,
+                        );
                         let _ = tx.send(res);
                     });
                 if let Err(e) = spawned {
-                    return Server::failed(e);
+                    return Server::failed(e, ServerHandle { shutdown: shutdown.clone() });
                 }
                 done.push(rx);
             }
@@ -391,15 +406,16 @@ where
             // Un seul thread d'acceptation, qui confie chaque connexion au
             // worker qui en a le moins en cours.
             let max = self.opts.max_connections;
+            let shutdown_for_acceptor = shutdown.clone();
             let (tx, rx) = oneshot::channel::<io::Result<()>>();
             let spawned = std::thread::Builder::new()
                 .name("proxyauth-accept".to_string())
                 .spawn(move || {
-                    let res = run_acceptor(originals, senders, load, max);
+                    let res = run_acceptor(originals, senders, load, max, shutdown_for_acceptor);
                     let _ = tx.send(res);
                 });
             if let Err(e) = spawned {
-                return Server::failed(e);
+                return Server::failed(e, ServerHandle { shutdown: shutdown.clone() });
             }
             done.push(rx);
         }
@@ -423,20 +439,61 @@ where
                     None => Ok(()),
                 }
             }),
+            handle: server_handle,
         }
+    }
+}
+
+/// Handle pour déclencher l'arrêt gracieux d'une instance de serveur.
+///
+/// Cloneable (coût d'un `Arc`), peut être partagé avec les threads qui
+/// attendent que le serveur se termine.
+#[derive(Clone)]
+pub struct ServerHandle {
+    shutdown: Arc<AtomicBool>,
+}
+
+impl ServerHandle {
+    /// Déclenche l'arrêt gracieux de cette instance de serveur.
+    ///
+    /// Les accepteurs cessent d'accepter, et chaque connexion en cours a
+    /// au plus `shutdown_timeout` pour finir sa requête avant d'être coupée.
+    /// Idempotent : appelé plusieurs fois, n'a d'effet qu'une fois.
+    pub fn shutdown(&self) {
+        self.shutdown.store(true, Ordering::Release);
     }
 }
 
 /// Serveur en cours d'exécution.
 pub struct Server {
     fut: Pin<Box<dyn Future<Output = io::Result<()>> + Send>>,
+    handle: ServerHandle,
 }
 
 impl Server {
-    fn failed(e: io::Error) -> Self {
+    fn failed(e: io::Error, handle: ServerHandle) -> Self {
         Server {
             fut: Box::pin(async move { Err(e) }),
+            handle,
         }
+    }
+
+    /// Renvoie le handle d'arrêt de cette instance de serveur.
+    ///
+    /// À utiliser par les tests et par le code de supervision : appelle
+    /// `ServerHandle::shutdown()` pour arrêter proprement le serveur, puis
+    /// attends la résolution du futur `Server`.
+    pub fn handle(&self) -> &ServerHandle {
+        &self.handle
+    }
+}
+
+impl Server {
+    /// Consume le serveur et renvoie son handle.
+    ///
+    /// Pratique dans les tests : `let (server_handle, server) = Server::into_parts(server);`
+    pub fn into_parts(self) -> (ServerHandle, Pin<Box<dyn Future<Output = io::Result<()>> + Send>>) {
+        (self.handle.clone(), self.fut)
     }
 }
 
@@ -548,7 +605,9 @@ fn run_acceptor(
     senders: Vec<mpsc::UnboundedSender<Conn>>,
     load: Arc<[AtomicUsize]>,
     max: usize,
+    shutdown: Arc<AtomicBool>,
 ) -> io::Result<()> {
+
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -599,6 +658,7 @@ fn run_acceptor(
                         local_addr,
                         listener: idx,
                     };
+
                     if senders[worker].send(conn).is_err() {
                         load[worker].fetch_sub(1, Ordering::Relaxed);
                     }
@@ -606,7 +666,7 @@ fn run_acceptor(
             }));
         }
 
-        wait_shutdown(&mut SHUTDOWN.subscribe()).await;
+        wait_shutdown(&shutdown).await;
         for t in &tasks {
             t.abort();
         }
@@ -655,15 +715,20 @@ fn run_worker<F>(
     listeners: Arc<Vec<ListenerCfg>>,
     load: Arc<[AtomicUsize]>,
     opts: ServerOptions,
+    shutdown: Arc<AtomicBool>,
 ) -> io::Result<()>
 where
-    F: Fn() -> App,
+    F: Fn() -> App
 {
+
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     let local = tokio::task::LocalSet::new();
 
+    // Si le drapeau est déjà levé (arrêt déclenché entre `run()` et le
+    // démarrage de ce worker), `wait_shutdown` retourne immédiatement :
+    // le worker démarre en mode drainage direct.
     local.block_on(&rt, async move {
         let app = factory().into_service();
         let builders = Rc::new(Builders {
@@ -671,11 +736,10 @@ where
             h1: make_h1_builder(&opts),
             h2: make_builder(&opts).http2_only(),
         });
-        let mut shutdown = SHUTDOWN.subscribe();
-
         match source {
             Source::Listeners(own) => {
                 let max = opts.max_connections;
+                let shutdown_for_tasks = shutdown.clone();
                 let mut tasks = Vec::with_capacity(own.len());
                 for (li, std_lst) in own.into_iter().enumerate() {
                     let lst = tokio::net::TcpListener::from_std(std_lst)?;
@@ -683,6 +747,7 @@ where
                     let app = app.clone();
                     let builders = builders.clone();
                     let load = load.clone();
+                    let shutdown_task = shutdown_for_tasks.clone();
                     tasks.push(tokio::task::spawn_local(async move {
                         let local_addr = lst.local_addr().ok();
                         loop {
@@ -712,12 +777,13 @@ where
                                 cfg.clone(),
                                 app.clone(),
                                 builders.clone(),
+                                shutdown_task.clone(),
                                 guard,
                             ));
                         }
                     }));
                 }
-                wait_shutdown(&mut shutdown).await;
+                wait_shutdown(&shutdown).await;
                 for t in &tasks {
                     t.abort();
                 }
@@ -728,7 +794,7 @@ where
                         Some(c) => c,
                         None => break,
                     },
-                    _ = wait_shutdown(&mut shutdown) => break,
+                    _ = wait_shutdown(&shutdown) => break,
                 };
                 let guard = LoadGuard {
                     load: load.clone(),
@@ -742,6 +808,7 @@ where
                     }
                 };
                 let cfg = listeners[conn.listener].clone();
+
                 tokio::task::spawn_local(handle_connection(
                     stream,
                     conn.peer,
@@ -749,6 +816,7 @@ where
                     cfg,
                     app.clone(),
                     builders.clone(),
+                    shutdown.clone(),
                     guard,
                 ));
             },
@@ -770,15 +838,6 @@ where
         }
         Ok(())
     })
-}
-
-async fn wait_shutdown(rx: &mut watch::Receiver<bool>) {
-    while !*rx.borrow_and_update() {
-        if rx.changed().await.is_err() {
-            // Émetteur statique : n'arrive jamais, mais ne pas boucler.
-            std::future::pending::<()>().await;
-        }
-    }
 }
 
 /// Délai de lecture des en-têtes (voir `make_builder`).
@@ -859,8 +918,10 @@ async fn handle_connection(
     cfg: ListenerCfg,
     app: AppService,
     builders: Rc<Builders>,
+    shutdown: Arc<AtomicBool>,
     _guard: LoadGuard,
 ) {
+
     let Some(tls) = cfg.tls else {
         serve(
             TokioIo::new(stream),
@@ -870,6 +931,7 @@ async fn handle_connection(
             app,
             &builders,
             cfg.protocol,
+            shutdown,
         )
         .await;
         return;
@@ -915,6 +977,7 @@ async fn handle_connection(
         app,
         &builders,
         negotiated,
+        shutdown,
     )
     .await;
 }
@@ -927,9 +990,11 @@ async fn serve<I>(
     app: AppService,
     builders: &Builders,
     protocol: ConnProtocol,
+    shutdown: Arc<AtomicBool>,
 ) where
     I: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
 {
+
     let svc = hyper::service::service_fn(move |req: Request<Incoming>| {
         let app = app.clone();
         async move { Ok::<_, Infallible>(handle(app, req, peer, local_addr, secure).await) }
@@ -938,13 +1003,12 @@ async fn serve<I>(
     // Sert la connexion ; au signal d'arrêt, termine proprement la
     // requête en cours puis ferme.
     macro_rules! drive {
-        ($conn:expr) => {{
+        ($conn:expr, $armed:expr) => {{
             let conn = $conn;
             tokio::pin!(conn);
-            let mut rx = SHUTDOWN.subscribe();
             let res = tokio::select! {
                 r = conn.as_mut() => r.map_err(|e| e.to_string()),
-                _ = wait_shutdown(&mut rx) => {
+                _ = wait_shutdown($armed) => {
                     conn.as_mut().graceful_shutdown();
                     conn.await.map_err(|e| e.to_string())
                 }
@@ -957,10 +1021,10 @@ async fn serve<I>(
 
     match protocol {
         // Upgrades (WebSocket) acceptés : HTTP/1.1, ou détection auto.
-        ConnProtocol::Http1 => drive!(builders.h1.serve_connection(io, svc).with_upgrades()),
-        ConnProtocol::Auto => drive!(builders.auto.serve_connection_with_upgrades(io, svc)),
+        ConnProtocol::Http1 => drive!(builders.h1.serve_connection(io, svc).with_upgrades(), &shutdown),
+        ConnProtocol::Auto => drive!(builders.auto.serve_connection_with_upgrades(io, svc), &shutdown),
         // HTTP/2 seul : pas d'upgrade HTTP/1.1 possible.
-        ConnProtocol::Http2 => drive!(builders.h2.serve_connection(io, svc)),
+        ConnProtocol::Http2 => drive!(builders.h2.serve_connection(io, svc), &shutdown),
     }
 }
 

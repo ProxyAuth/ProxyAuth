@@ -53,6 +53,7 @@ pub mod dev {
     pub use super::body::BodySize;
     pub use super::extract::Payload;
     pub use super::server::Server;
+    pub use super::server::ServerHandle;
 }
 
 pub mod rt {

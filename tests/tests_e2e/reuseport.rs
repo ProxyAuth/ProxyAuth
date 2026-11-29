@@ -31,6 +31,7 @@ async fn connections_are_spread_over_worker_sockets() {
         .listen(lst)
         .unwrap()
         .run();
+    let server_handle = server.handle().clone();
     let _server = tokio::spawn(server);
 
     let counts = tokio::task::spawn_blocking(move || {
@@ -62,4 +63,10 @@ async fn connections_are_spread_over_worker_sockets() {
         counts.len() >= 3,
         "connections should land on several workers, got {counts:?}"
     );
+
+    // Arrêt gracieux pour libérer les ports et les workers.
+    server_handle.shutdown();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), _server)
+        .await
+        .expect("server must stop");
 }

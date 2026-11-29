@@ -1,9 +1,23 @@
+mod antibot;
 mod canonical_url;
 #[path = "../common/mod.rs"]
 mod common;
 mod loadbalancing;
 mod login_redirect;
-mod login_redirect_e2e;
-mod refresh_token_e2e;
-mod session_refresh_e2e;
-mod upstream_status_e2e;
+mod proxy;
+mod ratelimit;
+mod ratelimit_vhost;
+
+/// Initialises le vault du processus une seule fois pour tous les tests.
+#[ctor::ctor]
+fn init_token_vault() {
+    let config = proxyauth::AppConfig {
+        secret: "test-vault-secret".into(),
+        timezone: "UTC".into(),
+        token_expiry_seconds: 3600,
+        ..Default::default()
+    };
+    if let Err(e) = proxyauth::token::vault::init(&config) {
+        panic!("test setup: cannot initialise the token vault: {e}");
+    }
+}

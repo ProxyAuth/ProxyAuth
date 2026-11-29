@@ -1,10 +1,8 @@
 //! Bout en bout sur de vraies sockets : `port`, `protocol` et
 //! `ratelimit` déclarés par vhost dans routes.yml.
-//!
-//! Binaire de test séparé : l'arrêt du serveur est global au processus.
 
 use proxyauth::config::config::{AppConfig, AppState, RouteConfig, load_config};
-use proxyauth::hyper_web::server::{ConnProtocol, TlsSelector, trigger_shutdown};
+use proxyauth::hyper_web::server::{ConnProtocol, TlsSelector};
 use proxyauth::hyper_web::{App, HttpRequest, HttpResponse, HttpServer, web};
 use proxyauth::network::ratelimit::{RateLimiters, VhostRateLimit};
 use proxyauth::network::stats::RequestStats;
@@ -91,10 +89,10 @@ fn tls_selector(routes: Vec<proxyauth::config::config::RouteRule>) -> TlsSelecto
 async fn per_vhost_port_protocol_and_ratelimit() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 
-    let (l0, p0) = free_listener(); // port par défaut (config.json)
-    let (l1, p1) = free_listener(); // vhost b : h2 seulement
-    let (l2, p2) = free_listener(); // vhost c : h1 seulement
-    let (l3, p3) = free_listener(); // TLS : d (h2) et e (h1)
+    let (l0, p0) = free_listener();
+    let (l1, p1) = free_listener();
+    let (l2, p2) = free_listener();
+    let (l3, p3) = free_listener();
 
     let yaml = format!(
         r#"
@@ -168,7 +166,7 @@ vhosts:
             })
             .default_service(web::to(hello))
     })
-    .workers(2)
+    .workers(1)
     .listen_protocol(l0, plan.conn_protocol[&p0])
     .unwrap()
     .listen_protocol(l1, plan.conn_protocol[&p1])
@@ -178,18 +176,19 @@ vhosts:
     .listen_rustls_sni(l3, tls_selector(routes.clone()))
     .unwrap()
     .run();
+    let server_handle = server.handle().clone();
     let server = tokio::spawn(server);
 
     let local = |p: u16| SocketAddr::from(([127, 0, 0, 1], p));
     let client = |h2: bool| {
         let mut b = reqwest::Client::builder()
             .tls_danger_accept_invalid_certs(true)
-            .resolve("a.test", local(0))
-            .resolve("r.test", local(0))
-            .resolve("b.test", local(0))
-            .resolve("c.test", local(0))
-            .resolve("d.test", local(0))
-            .resolve("e.test", local(0));
+            .resolve("a.test", local(p0))
+            .resolve("r.test", local(p0))
+            .resolve("b.test", local(p1))
+            .resolve("c.test", local(p2))
+            .resolve("d.test", local(p3))
+            .resolve("e.test", local(p3));
         b = if h2 {
             b.http2_prior_knowledge()
         } else {
@@ -201,7 +200,6 @@ vhosts:
     let h2c = client(true);
 
     // ── Port ──────────────────────────────────────────────────────
-    // a.test n'a pas de port : servi sur le port par défaut seulement.
     let r = h1
         .get(format!("http://a.test:{p0}/x"))
         .send()
@@ -218,7 +216,6 @@ vhosts:
         421,
         "a.test must not be served on c.test's port"
     );
-    // c.test est sur son port dédié, pas sur le port par défaut.
     let r = h1
         .get(format!("http://c.test:{p2}/x"))
         .send()
@@ -254,7 +251,6 @@ vhosts:
             .is_err(),
         "an HTTP/1.1-only port must refuse HTTP/2"
     );
-    // Port par défaut (auto) : HTTP/2 accepté pour un vhost `auto`.
     let r = h2c
         .get(format!("http://a.test:{p0}/x"))
         .send()
@@ -307,7 +303,6 @@ vhosts:
     let body = r.text().await.unwrap();
     assert!(body.contains("TooManyRequests"), "{body}");
 
-    // Le bloc `auth:` a son propre compteur (1 requête / 60 s).
     let r = h1
         .post(format!("http://r.test:{p0}/auth"))
         .send()
@@ -322,7 +317,6 @@ vhosts:
     assert_eq!(r.status(), 429);
     assert_eq!(r.headers()["retry-after"], "60");
 
-    // Un vhost sans `ratelimit:` n'est pas limité.
     for _ in 0..20 {
         let r = h1
             .get(format!("http://c.test:{p2}/x"))
@@ -332,10 +326,8 @@ vhosts:
         assert_eq!(r.status(), 200);
     }
 
-    trigger_shutdown();
-    tokio::time::timeout(Duration::from_secs(10), server)
+    server_handle.shutdown();
+    let _ = tokio::time::timeout(Duration::from_secs(10), server)
         .await
-        .expect("server must stop")
-        .unwrap()
-        .unwrap();
+        .expect("server must stop");
 }

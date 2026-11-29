@@ -112,6 +112,7 @@ async fn tls_sessions_resume_across_workers() {
     .listen_rustls_sni(sni, selector)
     .unwrap()
     .run();
+    let server_handle = server.handle().clone();
     let _server = tokio::spawn(server);
 
     let results = tokio::task::spawn_blocking(move || {
@@ -143,4 +144,10 @@ async fn tls_sessions_resume_across_workers() {
         // suivantes doivent reprendre la session.
         assert_eq!(resumed, 19, "{label}");
     }
+
+    // Arrêt gracieux pour libérer les ports et les workers.
+    server_handle.shutdown();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), _server)
+        .await
+        .expect("server must stop");
 }
