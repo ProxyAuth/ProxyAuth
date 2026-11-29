@@ -7,7 +7,7 @@
 //! - `body`: body handling, streaming
 //! - `response`: response building
 
-mod routes;
+pub mod routes;
 mod headers;
 mod client;
 mod body;

@@ -46,25 +46,9 @@ pub fn random_bytes<const N: usize>() -> Result<[u8; N], ring::error::Unspecifie
     Ok(bytes)
 }
 
-/// Enregistre une vérification ; renvoie son jeton et sa clé.
-/// 
-/// Utilisée principalement dans les tests pour créer des challenges.
-#[allow(dead_code)]
-pub fn register_pending(params: String, ip: &str, ua: &str, key_ttl: u64) -> (String, [u8; 32]) {
-    register_pending_full(params, ip, ua, key_ttl, None, None).expect("random unavailable in tests")
-}
-
-/// Version avec GPU pour les tests.
-#[allow(dead_code)]
-pub fn register_pending_with(
-    params: String,
-    ip: &str,
-    ua: &str,
-    key_ttl: u64,
-    gpu: Option<&Arc<SoftwareGuard>>,
-) -> (String, [u8; 32]) {
-    register_pending_full(params, ip, ua, key_ttl, gpu, None).expect("random unavailable in tests")
-}
+// Les fonctions `register_pending` et `register_pending_with` ont été
+// déplacées dans tests/helpers/antibot.rs car elles ne sont utilisées
+// que par les tests.
 
 pub fn register_pending_full(
     params: String,

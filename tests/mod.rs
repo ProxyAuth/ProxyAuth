@@ -1,3 +1,4 @@
+mod helpers;
 mod tests_acme;
 mod tests_blakegate;
 mod tests_config;

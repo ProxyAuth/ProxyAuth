@@ -1,4 +1,5 @@
 use proxyauth::network::antibot::*;
+use crate::helpers::antibot::{register_pending, register_pending_with, pass_is_valid};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

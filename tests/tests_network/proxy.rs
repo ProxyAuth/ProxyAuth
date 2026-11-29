@@ -3,8 +3,8 @@ mod tests {
     use proxyauth::config::config::{AppConfig, RouteRule};
     use proxyauth::network::proxy::{
         find_route_for_redirect_path, init_routes_order, match_route_idx, resolve_tag_csrf_token,
-        reset_routes_order,
     };
+    use crate::helpers::routes::reset_routes_order;
     use std::sync::Mutex;
 
     /// Les tests partagent le `static` `ORDERED_ROUTE_IDX` — un seul

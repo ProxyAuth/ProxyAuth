@@ -821,13 +821,8 @@ pub fn pass_state(key: &[u8; 32], value: &str, ua: &str) -> PassState {
     }
 }
 
-/// Vérifie si un pass est valide.
-/// 
-/// Utilisée dans les tests pour valider les passes anti-bot.
-#[allow(dead_code)]
-pub fn pass_is_valid(key: &[u8; 32], value: &str, ua: &str) -> bool {
-    pass_issued(key, value, ua).is_some()
-}
+// La fonction `pass_is_valid` a été déplacée dans tests/helpers/antibot.rs
+// car elle n'est utilisée que par les tests.
 
 pub fn safe_redirect(target: &str) -> String {
     if target.starts_with('/')

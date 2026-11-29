@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use proxyauth::network::proxy::{init_routes_order, reset_routes_order};
+use proxyauth::network::proxy::init_routes_order;
+use crate::helpers::routes::reset_routes_order;
 
 /// Les tests partagent le `static` `ORDERED_ROUTE_IDX` — un seul thread
 /// peut appeler `init_routes_order` à la fois, sinon un test écrase le
