@@ -821,6 +821,10 @@ pub fn pass_state(key: &[u8; 32], value: &str, ua: &str) -> PassState {
     }
 }
 
+/// Vérifie si un pass est valide.
+/// 
+/// Utilisée dans les tests pour valider les passes anti-bot.
+#[allow(dead_code)]
 pub fn pass_is_valid(key: &[u8; 32], value: &str, ua: &str) -> bool {
     pass_issued(key, value, ua).is_some()
 }

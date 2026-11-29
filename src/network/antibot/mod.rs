@@ -163,12 +163,20 @@ pub mod pages;
 pub mod rule;
 pub mod store;
 
+// Re-exports globaux pour backward compatibility et pour les tests
+#[allow(unused_imports)]
 pub use challenge::*;
+#[allow(unused_imports)]
 pub use config::*;
+#[allow(unused_imports)]
 pub use detector::*;
+#[allow(unused_imports)]
 pub use middleware::*;
+#[allow(unused_imports)]
 pub use pages::*;
+#[allow(unused_imports)]
 pub use rule::*;
+#[allow(unused_imports)]
 pub use store::*;
 
 

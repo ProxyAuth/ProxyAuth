@@ -59,16 +59,21 @@ mod gcra;
 mod keys;
 mod middleware;
 
-// Re-exports : tous les chemins `crate::network::ratelimit::*` d'avant la
-// fragmentation continuent de fonctionner.
+// Re-exports globaux pour backward compatibility et pour les tests
+#[allow(unused_imports)]
 pub use adaptive::cpu_percent;
+#[allow(unused_imports)]
 pub use cap::{Cap, CapPage, parse_net};
+#[allow(unused_imports)]
 pub use config::{
     AdaptiveConfig, BandwidthMax, CostRule, IMPLICIT_CEILING_FACTOR, PenaltyConfig,
     Quota, RateLimitConfig, RateLimitKey,
 };
+#[allow(unused_imports)]
 pub use gcra::{Decision, Limiter};
+#[allow(unused_imports)]
 pub use keys::{Entry, RateLimiters, RouteLimits, too_many_requests};
+#[allow(unused_imports)]
 pub use middleware::VhostRateLimit;
 
 /// Chemins servis par ProxyAuth lui-même où se joue l'authentification :

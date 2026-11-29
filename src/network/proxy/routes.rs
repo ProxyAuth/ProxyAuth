@@ -72,6 +72,7 @@ pub static ORDERED_ROUTE_IDX_SRC: Lazy<std::sync::atomic::AtomicUsize> =
 /// test qui change les routes, pour éviter qu'un test ne pollue la
 /// visibilité des suivants (les tests s'exécutent en parallèle dans le
 /// même processus et partagent ce `static`).
+#[allow(dead_code)]
 pub fn reset_routes_order() {
     ORDERED_ROUTE_IDX.store(None);
     ORDERED_ROUTE_IDX_SRC.store(0, std::sync::atomic::Ordering::SeqCst);
