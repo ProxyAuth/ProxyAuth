@@ -21,7 +21,7 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use chrono_tz::Tz;
 use futures_util::FutureExt;
 use futures_util::future::{LocalBoxFuture, ready};
-use hex;
+use crate::encoders::hex as hex;
 use ipnet::IpNet;
 use rand::seq::IndexedRandom;
 use std::net::IpAddr;
@@ -262,7 +262,7 @@ pub async fn check_login_credentials<'a>(
         };
 
         let Some(decoded_secret) =
-            base32::decode(base32::Alphabet::Rfc4648 { padding: false }, totp_key)
+            crate::encoders::base32::decode_base32_opt(totp_key)
         else {
             warn!(
                 "Invalid base32 TOTP secret for user {}",
@@ -393,7 +393,7 @@ pub fn generate_random_string(len: usize) -> String {
 
     let hash = blake3::hash(&full_input);
 
-    hex::encode(hash.as_bytes())
+    crate::encoders::hex::encode_hex(hash.as_bytes())
 }
 
 // SECURITY/RELIABILITY: previously `.expect("Invalid timezone in config")`.
@@ -786,7 +786,7 @@ pub async fn auth(
             };
 
             let decoded_secret =
-                match base32::decode(base32::Alphabet::Rfc4648 { padding: false }, totp_key) {
+                match crate::encoders::base32::decode_base32_opt(totp_key) {
                     Some(bytes) => bytes,
                     None => {
                         warn!("Invalid base32 TOTP secret for user {}", user.username);

@@ -71,19 +71,19 @@ pub enum WsMode {
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 fn accept_for(key: &str) -> String {
-    use base64::Engine as _;
+    use crate::encoders::compat::general_purpose::standard_encode;
     let mut input = Vec::with_capacity(key.len() + WS_GUID.len());
     input.extend_from_slice(key.as_bytes());
     input.extend_from_slice(WS_GUID.as_bytes());
     let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, &input);
-    base64::engine::general_purpose::STANDARD.encode(digest.as_ref())
+    standard_encode(digest.as_ref())
 }
 
 fn random_key() -> String {
-    use base64::Engine as _;
+    use crate::encoders::compat::general_purpose::standard_encode;
     let mut k = [0u8; 16];
     let _ = getrandom::fill(&mut k);
-    base64::engine::general_purpose::STANDARD.encode(k)
+    standard_encode(&k)
 }
 
 fn header_has_token(headers: &HeaderMap, name: header::HeaderName, token: &str) -> bool {

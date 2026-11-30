@@ -127,7 +127,7 @@ pub async fn end_session_handler(req: HttpRequest, data: web::Data<AppState>) ->
     if let Some(s) = params.state.as_deref() {
         location.push_str(if location.contains('?') { "&" } else { "?" });
         location.push_str("state=");
-        location.push_str(&urlencoding::encode(s));
+        location.push_str(&crate::encoders::urlencoding::encode_url(s));
     }
 
     HttpResponse::Found()

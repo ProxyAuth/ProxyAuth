@@ -67,7 +67,7 @@ pub fn register_pending_full(
             map.clear();
         }
     }
-    let token = hex::encode(random_bytes::<16>()?);
+    let token = crate::encoders::hex::encode_hex(&random_bytes::<16>()?);
     let key: [u8; 32] = random_bytes::<32>()?;
     let gpu = gpu
         .map(|guard| (guard, &guard.cfg))
@@ -101,14 +101,14 @@ pub fn register_pending_full(
 /// Le script d'une vérification, une seule fois, au même client, dans le
 /// délai de la clé.
 pub fn serve_script(token: &str, ip: &str, ua: &str) -> Option<String> {
-    use base64::Engine;
+    use crate::encoders::compat::b64_encode;
     let sec = now_ms() / 1000;
     let mut p = pending().get_mut(token)?;
     if p.served || p.ip != ip || p.ua != ua || sec.saturating_sub(p.created) > p.key_ttl {
         return None;
     }
     p.served = true;
-    let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(p.key);
+    let key = b64_encode(&p.key);
     let worker = serde_json::to_string(WORKER_JS)
         .unwrap_or_default()
         .replace("</", "<\\/");
@@ -240,11 +240,10 @@ pub fn gpu_penalty(token: &str) -> u32 {
 
 /// Déchiffre une solution (AES-256-GCM, le jeton en données associées).
 pub fn open_sealed(key: &[u8; 32], token: &str, iv_b64: &str, c_b64: &str) -> Option<String> {
-    use base64::Engine;
+    use crate::encoders::compat::b64_decode;
     use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
-    let b = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let iv: [u8; 12] = b.decode(iv_b64).ok()?.try_into().ok()?;
-    let mut data = b.decode(c_b64).ok()?;
+    let iv: [u8; 12] = b64_decode(iv_b64).ok()?.try_into().ok()?;
+    let mut data = b64_decode(c_b64).ok()?;
     let k = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).ok()?);
     let plain = k
         .open_in_place(

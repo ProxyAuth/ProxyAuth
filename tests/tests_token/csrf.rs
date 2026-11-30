@@ -1,4 +1,4 @@
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use proxyauth::encoders::compat as b64_compat;
 use proxyauth::token::csrf::CsrfNonceStore;
 
 use proxyauth::token::csrf::CSRF_STORE;
@@ -101,9 +101,9 @@ mod tests {
         let sig = blake3::keyed_hash(key.as_bytes(), &payload);
         let tok = format!(
             "{}.{}.{}",
-            B64.encode(&nonce),
-            B64.encode(exp_b),
-            B64.encode(sig.as_bytes())
+            b64_compat::b64_encode(&nonce),
+            b64_compat::b64_encode(&exp_b),
+            b64_compat::b64_encode(sig.as_bytes())
         );
 
         assert!(!verify_csrf_token(secret, &tok));
@@ -270,7 +270,7 @@ mod tests {
     fn validate_post_form_token() {
         let secret = "s3cr3t";
         let tok = make_csrf_token(secret);
-        let body = format!("a=1&csrf_token={}", urlencoding::encode(&tok));
+        let body = format!("a=1&csrf_token={}", proxyauth::encoders::urlencoding::encode_url(&tok));
 
         let req = TestRequest::post()
             .uri("/api")

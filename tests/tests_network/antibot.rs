@@ -60,7 +60,7 @@ fn difficulty_scales_with_workers() {
 
 #[test]
 fn per_challenge_key_script_once_solution_once() {
-    use base64::Engine;
+    use proxyauth::encoders::compat as b64_compat;
     use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
     let (token, key) = register_pending("{\"a\":1}".into(), "203.0.113.9", "UA", 120);
     // The script: once, to the same client only.
@@ -85,8 +85,8 @@ fn per_challenge_key_script_once_solution_once() {
             &mut buf,
         )
         .unwrap();
-        let b = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-        (b.encode(iv), b.encode(buf))
+        
+        (b64_compat::b64_encode(&iv), b64_compat::b64_encode(&buf))
     };
     let (iv, c) = seal(&key, r#"{"nonce":"42","redir":"/a b"}"#);
     let q = format!("t={token}&iv={iv}&c={c}");
@@ -737,7 +737,7 @@ fn challenge_binds_every_parameter() {
 fn webgl_expectation_matches_the_shader_formula() {
     // challenge bytes 00 01 02 | 03 04 05 | ...
     let c = "000102030405060708090a0b".to_string() + &"0".repeat(40);
-    let e = hex::decode(expected_webgl(&c).unwrap()).unwrap();
+    let e = proxyauth::encoders::hex::decode_hex(&expected_webgl(&c).unwrap());
     // k = 0: (b*7 + 0, b*7 + 3, b*7 + 11)
     assert_eq!(&e[0..3], &[0, 7 + 3, 14 + 11]);
     // k = 1: b = 3,4,5 → (21+31, 28+20, 35+24)

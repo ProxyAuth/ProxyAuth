@@ -741,7 +741,7 @@ pub fn meets_difficulty(hash: &[u8], difficulty: u8) -> bool {
 /// shader calcule `(octet × 7 + décalage) mod 256` pour quatre triplets
 /// d'octets du challenge (voir le fragment shader de la page).
 pub fn expected_webgl(challenge: &str) -> Option<String> {
-    let bytes = hex::decode(challenge.get(..24)?).ok()?;
+    let bytes = crate::encoders::hex::decode_hex(challenge.get(..24)?);
     let mut out = Vec::with_capacity(12);
     for k in 0..4u32 {
         let offs = [k * 31, k * 17 + 3, k * 13 + 11];
@@ -749,7 +749,7 @@ pub fn expected_webgl(challenge: &str) -> Option<String> {
             out.push(((u32::from(bytes[(k * 3) as usize + c]) * 7 + offs[c]) % 256) as u8);
         }
     }
-    Some(hex::encode(out))
+    Some(crate::encoders::hex::encode_hex(&out))
 }
 
 pub fn software_renderer(r: &str) -> bool {

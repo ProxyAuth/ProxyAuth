@@ -4,7 +4,7 @@ use crate::hyper_web::http::{
     StatusCode,
     header::{CONTENT_TYPE as CONTENT_TYPE_H, HeaderValue as HeaderValueH},
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use crate::encoders::compat::{b64_encode as B64_encode, b64_decode as B64_decode};
 use blake3;
 use bytes::Bytes;
 use dashmap::DashMap;
@@ -274,9 +274,9 @@ pub fn make_csrf_token(secret: &str) -> String {
 
     format!(
         "{}.{}.{}",
-        B64.encode(&nonce),
-        B64.encode(exp_b),
-        B64.encode(sig.as_bytes())
+        B64_encode(&nonce),
+        B64_encode(&exp_b),
+        B64_encode(sig.as_bytes())
     )
 }
 
@@ -286,15 +286,15 @@ pub fn verify_csrf_token(secret: &str, token: &str) -> bool {
     let e_b64 = it.next().unwrap_or("");
     let s_b64 = it.next().unwrap_or("");
 
-    let nonce = match B64.decode(n_b64) {
+    let nonce = match B64_decode(n_b64) {
         Ok(v) => v,
         Err(_) => return false,
     };
-    let exp_b = match B64.decode(e_b64) {
+    let exp_b = match B64_decode(e_b64) {
         Ok(v) => v,
         Err(_) => return false,
     };
-    let sig_b = match B64.decode(s_b64) {
+    let sig_b = match B64_decode(s_b64) {
         Ok(v) => v,
         Err(_) => return false,
     };
@@ -325,7 +325,7 @@ fn get_form_param(body_utf8: &str, name: &str) -> Option<String> {
     for pair in body_utf8.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
             if k == name {
-                return Some(urlencoding::decode(v).ok()?.into_owned());
+                return Some(crate::encoders::urlencoding::decode_url(v));
             }
         }
     }

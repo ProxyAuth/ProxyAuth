@@ -71,11 +71,11 @@ fn error_redirect(
     let mut location = format!(
         "{redirect_uri}{sep}error={error}&error_description={desc}",
         sep = if redirect_uri.contains('?') { "&" } else { "?" },
-        desc = urlencoding::encode(description),
+        desc = crate::encoders::urlencoding::encode_url(description),
     );
     if let Some(s) = state {
         location.push_str("&state=");
-        location.push_str(&urlencoding::encode(s));
+        location.push_str(&crate::encoders::urlencoding::encode_url(s));
     }
     HttpResponse::Found()
         .append_header((header::LOCATION, location))
@@ -332,7 +332,7 @@ pub async fn authorize_handler(
     );
     if let Some(s) = state {
         location.push_str("&state=");
-        location.push_str(&urlencoding::encode(s));
+        location.push_str(&crate::encoders::urlencoding::encode_url(s));
     }
 
     let mut resp = HttpResponse::Found();

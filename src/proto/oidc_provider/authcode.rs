@@ -115,7 +115,7 @@ pub fn create_code(entry: AuthCodeEntry) -> Result<String, String> {
     // uses for ProxyAuth's own longer-lived tokens.
     let mut raw = [0u8; 32];
     getrandom::fill(&mut raw).expect("OS CSPRNG unavailable");
-    let code = hex::encode(raw);
+    let code = crate::encoders::hex::encode_hex(&raw);
 
     let serialized = serde_json::to_vec(&entry)
         .map_err(|e| format!("Failed to serialize authcode entry: {e}"))?;

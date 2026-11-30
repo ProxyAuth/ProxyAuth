@@ -18,6 +18,7 @@ pub mod build;
 pub mod cli;
 pub mod config;
 pub mod databases;
+pub mod encoders;
 pub mod hyper_web;
 pub mod keystore;
 pub mod network;

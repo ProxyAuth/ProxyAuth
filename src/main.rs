@@ -18,6 +18,7 @@ mod build;
 mod cli;
 mod config;
 mod databases;
+mod encoders;
 #[allow(dead_code, unused_imports)]
 mod hyper_web;
 mod keystore;

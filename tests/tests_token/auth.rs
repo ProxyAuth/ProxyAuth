@@ -582,7 +582,7 @@ mod tests {
         let tok = make_csrf_token(&data.config.secret);
         let form = format!(
             "username=alice&password=passw0rd&csrf_token={}",
-            urlencoding::encode(&tok)
+            proxyauth::encoders::urlencoding::encode_url(&tok)
         );
 
         let req = test::TestRequest::default()
@@ -713,9 +713,9 @@ mod tests {
 
     #[tokio::test]
     async fn auth_totp_success_sets_cookie_and_redirects() {
-        use base32::Alphabet;
+        use proxyauth::encoders::base32 as base32_internal;
         let raw_secret: [u8; 20] = *b"0123456789ABCDEFGHIJ";
-        let b32 = base32::encode(Alphabet::Rfc4648 { padding: false }, &raw_secret);
+        let b32 = base32_internal::encode_base32(&raw_secret).trim_end_matches("=").to_string();
 
         let user = User {
             username: "carol".into(),
@@ -736,7 +736,7 @@ mod tests {
         cfg.login_redirect_url = Some("/after-otp".into());
         let data = mk_state(vec![], cfg);
 
-        let secret_bytes = base32::decode(Alphabet::Rfc4648 { padding: false }, &b32).unwrap();
+        let secret_bytes = base32_internal::decode_base32(&b32);
         let totp = TOTP::new(Algorithm::SHA512, 6, 0, 30, secret_bytes).unwrap();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)

@@ -1,4 +1,4 @@
-use base64::{Engine as _, engine::general_purpose};
+use crate::encoders::compat::general_purpose;
 
 use chacha20poly1305::{
     Key, XChaCha20Poly1305, XNonce,
@@ -51,14 +51,12 @@ pub fn encrypt_base64(message: &str, password: &str) -> String {
     out.extend_from_slice(&nonce_bytes);
     out.extend_from_slice(&ct);
 
-    general_purpose::STANDARD.encode(out)
+    general_purpose::standard_encode(&out)
 }
 
 #[allow(dead_code)]
 pub fn decrypt_base64(encoded: &str, password: &str) -> String {
-    let data = general_purpose::STANDARD
-        .decode(encoded.as_bytes())
-        .expect("Invalid base64");
+    let data = general_purpose::standard_decode(encoded);
 
     if data.len() < 1 + 16 + 24 || data[0] != TAG_V1_PW {
         panic!("Invalid ciphertext format");

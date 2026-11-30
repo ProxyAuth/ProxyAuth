@@ -56,10 +56,10 @@ pub fn needs_dns01(names: &[String]) -> bool {
 /// API across 0.8.x point releases can't silently change what gets
 /// printed to an operator who is about to paste it into a DNS zone.
 fn dns01_txt_value(key_auth: &str) -> String {
-    use base64::Engine;
+    use crate::encoders::compat::{b64_encode as url_safe_encode};
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(key_auth.as_bytes());
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
+    url_safe_encode(&digest)
 }
 
 pub async fn renew_certificate(
