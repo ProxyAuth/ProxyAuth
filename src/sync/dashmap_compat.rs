@@ -40,7 +40,7 @@ impl<K: std::hash::Hash + Eq + Clone, V> DashMap<K, V> {
     }
     
     /// Récupère une valeur par référence
-    pub fn get_ref(&self, key: &K) -> Option<std::sync::RwLockReadGuard<'_, HashMap<K, V>>> {
+    pub fn get_ref(&self, _key: &K) -> Option<std::sync::RwLockReadGuard<'_, HashMap<K, V>>> {
         self.inner.read().ok()
     }
     
@@ -68,7 +68,7 @@ impl<K: std::hash::Hash + Eq + Clone, V> DashMap<K, V> {
     }
     
     /// Applique une fonction à la valeur si elle existe
-    pub fn get_mut(&self, key: &K) -> Option<std::sync::RwLockWriteGuard<'_, HashMap<K, V>>> {
+    pub fn get_mut(&self, _key: &K) -> Option<std::sync::RwLockWriteGuard<'_, HashMap<K, V>>> {
         self.inner.write().ok()
     }
     

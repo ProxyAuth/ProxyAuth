@@ -7,7 +7,7 @@ use crate::hyper_web::{
 };
 use crate::token::auth::{is_ip_allowed, verify_credentials_constant_time};
 use serde::{Deserialize, Serialize};
-use totp_rs::Algorithm;
+use crate::totp::Algorithm;
 use tracing::warn;
 
 /// Clears `username`'s TOTP secret wherever they're actually stored —

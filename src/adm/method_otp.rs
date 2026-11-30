@@ -1,5 +1,5 @@
 use crate::encoders::base32 as base32_internal;
-use totp_rs::{Algorithm, TOTP};
+use crate::totp::{Algorithm, TOTP};
 use crate::encoders::urlencoding::encode_url;
 
 // todo!() this file for create all method generete otpuri/totp/base32 and validate totp.
@@ -52,8 +52,7 @@ pub fn generate_totp_code(
     let totp = TOTP::new(algorithm, digits.try_into().unwrap(), 0, period, secret)
         .map_err(|e| format!("Error TOTP: {e:?}"))?;
 
-    totp.generate_current()
-        .map_err(|e| format!("Error code totp: {e:?}"))
+    Ok(totp.generate(std::time::SystemTime::now()))
 }
 
 #[allow(dead_code)]
@@ -76,7 +75,7 @@ pub fn validate_totp_code(
 
     for offset in -tolerance..=tolerance {
         let time = (now + offset * period as i64) as u64;
-        let code = totp.generate(time);
+        let code = totp.generate_from_seconds(time);
         if code == user_code {
             return Ok(true);
         }
@@ -87,7 +86,7 @@ pub fn validate_totp_code(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use totp_rs::Algorithm;
+    use crate::totp::Algorithm;
 
     fn secret_len_for(algo: Algorithm) -> usize {
         match algo {

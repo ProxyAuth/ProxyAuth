@@ -32,6 +32,7 @@ mod revoke;
 mod smtp;
 mod stats;
 mod tls;
+mod totp;
 mod token;
 
 use crate::adm::registry_otp::{get_otpauth_uri, get_otpauth_uri_option, reset_otp_route};

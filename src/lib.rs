@@ -29,6 +29,7 @@ pub mod reset;
 pub mod revoke;
 pub mod smtp;
 pub mod stats;
+pub mod totp;
 pub mod token;
 
 /// Mirrors `main.rs`'s own `VERSION`/`ID` consts — needed here too

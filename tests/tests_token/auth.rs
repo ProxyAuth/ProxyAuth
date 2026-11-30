@@ -9,8 +9,8 @@ use proxyauth::network::stats::{RequestStats, spawn_stats_ticker};
 use proxyauth::token::security::issue_token;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
-use totp_rs::Algorithm;
-use totp_rs::TOTP;
+use proxyauth::totp::Algorithm;
+use proxyauth::totp::TOTP;
 
 #[cfg(test)]
 mod tests {
@@ -738,11 +738,11 @@ mod tests {
 
         let secret_bytes = base32_internal::decode_base32(&b32);
         let totp = TOTP::new(Algorithm::SHA512, 6, 0, 30, secret_bytes).unwrap();
-        let now = SystemTime::now()
+        let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let code = totp.generate(now);
+        let code = totp.generate_from_seconds(now_secs);
 
         let tok = make_csrf_token(&data.config.secret);
 

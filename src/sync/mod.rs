@@ -5,7 +5,3 @@
 pub mod lazy;
 pub mod dashmap_compat;
 pub mod arc_swap_compat;
-
-pub use lazy::Lazy;
-pub use dashmap_compat::DashMap;
-pub use arc_swap_compat::ArcSwap;

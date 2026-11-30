@@ -29,7 +29,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use time::OffsetDateTime;
-use totp_rs::{Algorithm, TOTP};
+use crate::totp::{Algorithm, TOTP};
 use tracing::{error, info, warn};
 
 pub enum EitherAuth {
@@ -273,11 +273,11 @@ pub async fn check_login_credentials<'a>(
 
         let totp =
             TOTP::new(Algorithm::SHA512, 6, 0, 30, decoded_secret).expect("TOTP creation failed");
-        let now = SystemTime::now()
+        let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let generated_code = totp.generate(now);
+        let generated_code = totp.generate_from_seconds(now_secs);
 
         // SECURITY: constant-time comparison — see the identical
         // comment at /auth's own original TOTP check for why a plain
@@ -797,11 +797,11 @@ pub async fn auth(
             let totp = TOTP::new(Algorithm::SHA512, 6, 0, 30, decoded_secret)
                 .expect("TOTP creation failed");
 
-            let now = SystemTime::now()
+            let now_secs = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_secs();
-            let generated_code = totp.generate(now);
+            let generated_code = totp.generate_from_seconds(now_secs);
 
             // SECURITY: constant-time comparison — a plain `!=` on the
             // 6-digit code leaks timing information about how many
