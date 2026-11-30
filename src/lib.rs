@@ -20,6 +20,7 @@ pub mod config;
 pub mod databases;
 pub mod encoders;
 pub mod crypto;
+pub mod sync;
 pub mod hyper_web;
 pub mod keystore;
 pub mod network;

@@ -20,6 +20,7 @@ mod config;
 mod databases;
 mod encoders;
 mod crypto;
+mod sync;
 #[allow(dead_code, unused_imports)]
 mod hyper_web;
 mod keystore;
