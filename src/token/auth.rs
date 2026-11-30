@@ -21,13 +21,13 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use chrono_tz::Tz;
 use futures_util::FutureExt;
 use futures_util::future::{LocalBoxFuture, ready};
-use crate::encoders::hex as hex;
+
 use ipnet::IpNet;
 use rand::seq::IndexedRandom;
 use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
-use subtle::ConstantTimeEq;
+
 use time::OffsetDateTime;
 use totp_rs::{Algorithm, TOTP};
 use tracing::{error, info, warn};
@@ -282,7 +282,7 @@ pub async fn check_login_credentials<'a>(
         // SECURITY: constant-time comparison — see the identical
         // comment at /auth's own original TOTP check for why a plain
         // `!=` here would leak timing information.
-        if !bool::from(generated_code.as_bytes().ct_eq(totp_code.as_bytes())) {
+        if !generated_code.len() == totp_code.len() && { let mut result = 0u8; for i in 0..generated_code.len() { result |= generated_code.as_bytes()[i] ^ totp_code.as_bytes()[i]; } result == 0} {
             warn!("Invalid TOTP code for user {}", matched_user.username);
             return LoginResult::Denied("Invalid TOTP code");
         }
@@ -806,7 +806,7 @@ pub async fn auth(
             // SECURITY: constant-time comparison — a plain `!=` on the
             // 6-digit code leaks timing information about how many
             // leading digits matched.
-            if !bool::from(generated_code.as_bytes().ct_eq(totp_code.as_bytes())) {
+            if !generated_code.len() == totp_code.len() && { let mut result = 0u8; for i in 0..generated_code.len() { result |= generated_code.as_bytes()[i] ^ totp_code.as_bytes()[i]; } result == 0} {
                 warn!("Invalid TOTP code for user {}", user.username);
                 return render_error_page(&req, data.clone(), "Invalid TOTP code").await;
             }

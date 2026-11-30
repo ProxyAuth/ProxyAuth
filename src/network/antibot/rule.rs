@@ -694,8 +694,8 @@ fn mac(key: &[u8; 32], data: &str) -> String {
 }
 
 pub fn ct_eq(a: &str, b: &str) -> bool {
-    use subtle::ConstantTimeEq;
-    a.len() == b.len() && bool::from(a.as_bytes().ct_eq(b.as_bytes()))
+    
+    a.len() == b.len() && { let mut result = 0u8; for i in 0..a.len() { result |= a.as_bytes()[i] ^ b.as_bytes()[i]; } result == 0}
 }
 
 pub fn user_agent(req: &ServiceRequest) -> String {

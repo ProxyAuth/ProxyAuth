@@ -19,6 +19,7 @@ mod cli;
 mod config;
 mod databases;
 mod encoders;
+mod crypto;
 #[allow(dead_code, unused_imports)]
 mod hyper_web;
 mod keystore;

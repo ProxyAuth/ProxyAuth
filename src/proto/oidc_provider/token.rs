@@ -43,10 +43,10 @@ use crate::network::proxy::{find_vhost_route, request_host};
 use crate::proto::oidc_provider::authcode;
 use crate::proto::oidc_provider::jwt::signing_key;
 use crate::token::auth::verify_password;
-use crate::encoders::compat::{b64_encode, b64_decode, general_purpose};
+use crate::encoders::compat::{b64_encode, general_purpose};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
+
+
 use time::OffsetDateTime;
 
 const ID_TOKEN_TTL_SECS: i64 = 3600;
@@ -129,9 +129,10 @@ struct TokenSuccessResponse {
 /// check on secret-derived material, the same reasoning as every
 /// other credential comparison in ProxyAuth's token handling.
 fn verify_pkce(code_verifier: &str, code_challenge: &str) -> bool {
-    let hash = Sha256::digest(code_verifier.as_bytes());
+    let hash_obj = ring::digest::digest(&ring::digest::SHA256, code_verifier.as_bytes());
+    let hash = hash_obj.as_ref();
     let computed = b64_encode(&hash);
-    computed.as_bytes().ct_eq(code_challenge.as_bytes()).into()
+    computed.len() == code_challenge.len() && { let mut result = 0u8; for i in 0..computed.len() { result |= computed.as_bytes()[i] ^ code_challenge.as_bytes()[i]; } result == 0}
 }
 
 pub async fn token_handler(

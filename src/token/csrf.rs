@@ -15,7 +15,7 @@ use once_cell::sync::Lazy;
 use std::io::{Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use subtle::ConstantTimeEq;
+
 use time::{Duration, OffsetDateTime};
 use tokio::time::{MissedTickBehavior, interval};
 
@@ -314,7 +314,7 @@ pub fn verify_csrf_token(secret: &str, token: &str) -> bool {
     let key = blake3::hash(secret.as_bytes());
     let expected = blake3::keyed_hash(key.as_bytes(), &payload);
 
-    if !bool::from(expected.as_bytes().ct_eq(&sig_b)) {
+    if expected.as_bytes().len() != sig_b.len() || { let mut result = 0u8; for i in 0..expected.as_bytes().len() { result |= expected.as_bytes()[i] ^ sig_b[i]; } result != 0} {
         return false;
     }
 

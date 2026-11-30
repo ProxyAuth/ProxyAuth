@@ -5,8 +5,8 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit},
 };
 
-use hkdf::Hkdf;
-use sha2::Sha256;
+
+
 
 /// Key length for the password-based helpers below.
 const KEY_LEN: usize = 32;
@@ -31,10 +31,12 @@ pub fn encrypt_base64(message: &str, password: &str) -> String {
     let mut salt = [0u8; 16];
     getrandom::fill(&mut salt).expect("OS CSPRNG unavailable");
 
-    let hk = Hkdf::<Sha256>::new(Some(&salt), password.as_bytes());
-    let mut key_bytes = [0u8; KEY_LEN];
-    hk.expand(HKDF_INFO_PW, &mut key_bytes)
-        .expect("HKDF expand");
+    let key_bytes: [u8; KEY_LEN] = {
+        let okm = crate::crypto::hkdf::hkdf_sha256(Some(&salt), password.as_bytes(), HKDF_INFO_PW, KEY_LEN);
+        let mut arr = [0u8; KEY_LEN];
+        arr.copy_from_slice(&okm);
+        arr
+    };
 
     let key = Key::try_from(&key_bytes[..]).expect("invalid key");
     let cipher = XChaCha20Poly1305::new(&key);
@@ -66,10 +68,12 @@ pub fn decrypt_base64(encoded: &str, password: &str) -> String {
     let nonce = XNonce::try_from(&data[17..41]).expect("bad nonce");
     let ct = &data[41..];
 
-    let hk = Hkdf::<Sha256>::new(Some(salt), password.as_bytes());
-    let mut key_bytes = [0u8; KEY_LEN];
-    hk.expand(HKDF_INFO_PW, &mut key_bytes)
-        .expect("HKDF expand");
+    let key_bytes: [u8; KEY_LEN] = {
+        let okm = crate::crypto::hkdf::hkdf_sha256(Some(salt), password.as_bytes(), HKDF_INFO_PW, KEY_LEN);
+        let mut arr = [0u8; KEY_LEN];
+        arr.copy_from_slice(&okm);
+        arr
+    };
 
     let key = Key::try_from(&key_bytes[..]).expect("invalid key");
     let cipher = XChaCha20Poly1305::new(&key);
