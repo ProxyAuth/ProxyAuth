@@ -3,10 +3,10 @@ use std::collections::HashMap;
 
 // Re-exported here so the rest of the codebase keeps importing every
 // config type from a single path (`crate::config::config::*`), as it
-use super::route_rules::RouteRule;
-use super::users_db::User;
 use super::app_config::AppConfig;
 use super::route_rules::BackendInput;
+use super::route_rules::RouteRule;
+use super::users_db::User;
 pub fn default_host() -> String {
     "0.0.0.0".to_string()
 }
@@ -761,4 +761,3 @@ impl AppConfig {
         Some(guard)
     }
 }
-

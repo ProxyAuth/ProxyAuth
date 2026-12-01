@@ -1,6 +1,6 @@
 use crate::encoders::base32 as base32_internal;
-use crate::totp::{Algorithm, TOTP};
 use crate::encoders::urlencoding::encode_url;
+use crate::totp::{Algorithm, TOTP};
 
 // todo!() this file for create all method generete otpuri/totp/base32 and validate totp.
 
@@ -8,7 +8,9 @@ use crate::encoders::urlencoding::encode_url;
 pub fn generate_base32_secret(length: usize) -> String {
     let mut bytes = vec![0u8; length];
     getrandom::fill(&mut bytes).expect("OS CSPRNG unavailable");
-    base32_internal::encode_base32(&bytes).trim_end_matches("=").to_string()
+    base32_internal::encode_base32(&bytes)
+        .trim_end_matches("=")
+        .to_string()
 }
 
 #[allow(dead_code)]
@@ -37,8 +39,7 @@ pub fn generate_otpauth_uri(
 
 fn decode_b32_nopad(s: &str) -> Result<Vec<u8>, String> {
     let norm = s.trim().replace(' ', "").to_ascii_uppercase();
-    base32_internal::decode_base32_result(&norm)
-        .map_err(|e| format!("Base32 decode error: {e}"))
+    base32_internal::decode_base32_result(&norm).map_err(|e| format!("Base32 decode error: {e}"))
 }
 
 #[allow(dead_code)]

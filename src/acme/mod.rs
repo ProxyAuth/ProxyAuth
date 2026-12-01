@@ -490,5 +490,3 @@ pub fn spawn_periodic_scan(routes: std::sync::Arc<Vec<RouteRule>>, acme_cfg: Acm
         }
     });
 }
-
-

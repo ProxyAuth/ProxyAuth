@@ -67,7 +67,7 @@ fn hex_val(c: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_url_encode() {
         assert_eq!(encode_url("Hello World"), "Hello%20World");
@@ -76,7 +76,7 @@ mod tests {
         assert_eq!(encode_url("100%"), "100%25");
         assert_eq!(encode_url("abc-123_abc~"), "abc-123_abc~");
     }
-    
+
     #[test]
     fn test_url_decode() {
         assert_eq!(decode_url("Hello%20World"), "Hello World");
@@ -85,7 +85,7 @@ mod tests {
         assert_eq!(decode_url("100%25"), "100%");
         assert_eq!(decode_url("abc-123_abc~"), "abc-123_abc~");
     }
-    
+
     #[test]
     fn test_url_roundtrip() {
         let original = "Hello World! Test 123";

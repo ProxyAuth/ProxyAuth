@@ -388,7 +388,15 @@ impl Detector {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn write(&self, host: &str, ip: &str, ua: &str, reason: &str, path: &str, info: &ClientInfo) {
+    pub fn write(
+        &self,
+        host: &str,
+        ip: &str,
+        ua: &str,
+        reason: &str,
+        path: &str,
+        info: &ClientInfo,
+    ) {
         if let Some(tx) = &self.log {
             let ts = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
             let line = csv_line(&[
@@ -438,7 +446,15 @@ impl Detector {
     }
 
     /// Une détection : écrite au journal, comptée pour le bannissement.
-    pub fn detect(&self, sec: u64, host: &str, ip: Option<IpAddr>, ua: &str, reason: &str, path: &str) {
+    pub fn detect(
+        &self,
+        sec: u64,
+        host: &str,
+        ip: Option<IpAddr>,
+        ua: &str,
+        reason: &str,
+        path: &str,
+    ) {
         self.detect_with(sec, host, ip, ua, reason, path, &ClientInfo::default());
     }
 
@@ -461,7 +477,15 @@ impl Detector {
 
     /// Une requête passée sans défi (`log_bypass`) : journalisée une fois
     /// par minute, jamais comptée.
-    pub fn bypass(&self, sec: u64, host: &str, ip: Option<IpAddr>, ua: &str, why: &str, path: &str) {
+    pub fn bypass(
+        &self,
+        sec: u64,
+        host: &str,
+        ip: Option<IpAddr>,
+        ua: &str,
+        why: &str,
+        path: &str,
+    ) {
         let ip_s = ip.map(|i| i.to_string()).unwrap_or_default();
         self.log_once(
             sec,

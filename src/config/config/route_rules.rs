@@ -7,9 +7,9 @@ use std::collections::HashMap;
 // config type from a single path (`crate::config::config::*`), as it
 // already did before these two blocks were split into their own
 // modules to keep this file from growing further.
-use super::users_db::AllowRegexCfg;
-use super::defaults::*;
 use super::app_config::{AppConfig, SessionRefreshPolicy};
+use super::defaults::*;
+use super::users_db::AllowRegexCfg;
 pub use crate::config::acme::AcmeConfig;
 pub use crate::config::compression::CompressionConfig;
 pub use crate::config::logging::LoggingConfig;

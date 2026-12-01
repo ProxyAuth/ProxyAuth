@@ -17,4 +17,3 @@ pub fn is_navigation(req: &HttpRequest) -> bool {
     }
     header_value("accept").is_some_and(|accept| accept.contains("text/html"))
 }
-

@@ -3,15 +3,15 @@
 
 use std::sync::Arc;
 
+use crate::AppState;
+use crate::hyper_web::HttpResponse;
 use crate::hyper_web::dev::{Middleware, Next, ServiceFuture, ServiceRequest};
 use crate::hyper_web::http::header::{self, HeaderValue};
 use crate::hyper_web::web::Data;
-use crate::hyper_web::{HttpResponse};
 use crate::network::proxy::{client_ip, request_host};
-use crate::AppState;
 
 use super::gcra::Decision;
-use super::keys::{too_many_requests, RateLimiters};
+use super::keys::{RateLimiters, too_many_requests};
 
 /// La page de surplus de `bandwidth_max`.
 fn over_capacity_response(cap: &super::cap::Cap) -> HttpResponse {
@@ -151,7 +151,10 @@ impl Middleware for VhostRateLimit {
                     "Rate limit exceeded (429)"
                 );
                 let res = too_many_requests(retry_after, quota);
-                debug_assert_eq!(res.status(), crate::hyper_web::http::StatusCode::TOO_MANY_REQUESTS);
+                debug_assert_eq!(
+                    res.status(),
+                    crate::hyper_web::http::StatusCode::TOO_MANY_REQUESTS
+                );
                 Box::pin(async move { Ok(req.into_response(res)) })
             }
         }

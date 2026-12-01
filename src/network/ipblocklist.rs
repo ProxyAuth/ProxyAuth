@@ -31,8 +31,8 @@
 //! what each source currently contributes.
 
 use crate::config::config::{AppConfig, IpBlocklistSource};
-use flate2::read::GzDecoder;
 use crate::network::ipnet::IpNet;
+use flate2::read::GzDecoder;
 use std::io::Read;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};

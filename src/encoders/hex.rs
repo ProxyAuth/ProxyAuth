@@ -18,7 +18,7 @@ pub fn decode_hex(s: &str) -> Vec<u8> {
     if s.len() % 2 != 0 {
         return vec![];
     }
-    
+
     let mut result = Vec::with_capacity(s.len() / 2);
     let mut i = 0;
     while i < s.len() {
@@ -48,7 +48,7 @@ fn hex_val(c: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_hex_encode() {
         assert_eq!(encode_hex(&[0x00]), "00");
@@ -57,7 +57,7 @@ mod tests {
         assert_eq!(encode_hex(&[0xab, 0xcd, 0xef]), "abcdef");
         assert_eq!(encode_hex(b"Hello"), "48656c6c6f");
     }
-    
+
     #[test]
     fn test_hex_decode() {
         assert_eq!(decode_hex("00"), vec![0x00]);
@@ -66,7 +66,7 @@ mod tests {
         assert_eq!(decode_hex("abcdef"), vec![0xab, 0xcd, 0xef]);
         assert_eq!(decode_hex("48656c6c6f"), b"Hello");
     }
-    
+
     #[test]
     fn test_hex_roundtrip() {
         let original = vec![0x00, 0x01, 0x02, 0xff, 0xfe, 0xfd];
@@ -74,7 +74,7 @@ mod tests {
         let decoded = decode_hex(&encoded);
         assert_eq!(decoded, original);
     }
-    
+
     #[test]
     fn test_hex_uppercase() {
         assert_eq!(encode_hex(&[0xAB]), "ab");

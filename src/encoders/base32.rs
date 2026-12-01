@@ -7,33 +7,33 @@ pub fn encode_base32(data: &[u8]) -> String {
     if data.is_empty() {
         return String::new();
     }
-    
+
     let mut result = String::new();
     let mut buffer: u64 = 0;
     let mut bits_left = 0;
-    
+
     for &byte in data {
         buffer = (buffer << 8) | byte as u64;
         bits_left += 8;
-        
+
         while bits_left >= 5 {
             bits_left -= 5;
             let index = ((buffer >> bits_left) & 0x1F) as usize;
             result.push(ALPHABET[index] as char);
         }
     }
-    
+
     if bits_left > 0 {
         let index = ((buffer << (5 - bits_left)) & 0x1F) as usize;
         result.push(ALPHABET[index] as char);
     }
-    
+
     // Padding avec '='
     let pad_len = (8 - result.len() % 8) % 8;
     for _ in 0..pad_len {
         result.push('=');
     }
-    
+
     result
 }
 
@@ -43,17 +43,19 @@ pub fn decode_base32(s: &str) -> Vec<u8> {
     let mut result = Vec::new();
     let mut buffer: u32 = 0;
     let mut bits_left = 0;
-    
+
     for &c in s.as_bytes() {
         if c == b'=' {
             break;
         }
-        
-        let index = ALPHABET.iter().position(|&a| a == c || a == c.to_ascii_uppercase());
+
+        let index = ALPHABET
+            .iter()
+            .position(|&a| a == c || a == c.to_ascii_uppercase());
         if let Some(idx) = index {
             buffer = (buffer << 5) | idx as u32;
             bits_left += 5;
-            
+
             if bits_left >= 8 {
                 bits_left -= 8;
                 result.push((buffer >> bits_left) as u8);
@@ -61,7 +63,7 @@ pub fn decode_base32(s: &str) -> Vec<u8> {
             }
         }
     }
-    
+
     result
 }
 
@@ -86,7 +88,7 @@ pub fn decode_base32_result(s: &str) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_base32_encode() {
         assert_eq!(encode_base32(b"Hello"), "JBSWY3DP");
@@ -94,7 +96,7 @@ mod tests {
         assert_eq!(encode_base32(b"H"), "JA======");
         assert_eq!(encode_base32(b""), "");
     }
-    
+
     #[test]
     fn test_base32_decode() {
         assert_eq!(decode_base32("JBSWY3DP"), b"Hello");
@@ -102,7 +104,7 @@ mod tests {
         assert_eq!(decode_base32("JA======"), b"H");
         assert_eq!(decode_base32(""), b"");
     }
-    
+
     #[test]
     fn test_base32_roundtrip() {
         let original = b"Test data 123!@#$%^&*()";

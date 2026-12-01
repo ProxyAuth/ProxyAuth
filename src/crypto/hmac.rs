@@ -1,5 +1,5 @@
 //! Implémentations de HMAC (Hash-based Message Authentication Code)
-//! 
+//!
 //! Supporte SHA1, SHA256 et SHA512 via l'algorithme HMAC générique
 //! (RFC 2104) et les fonctions de hachage de ring.
 
@@ -30,7 +30,7 @@ pub fn hmac_sha512(key: &[u8], message: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_hmac_sha1_basic() {
         let key = b"key";
@@ -39,7 +39,7 @@ mod tests {
         // SHA1 produit 20 bytes
         assert_eq!(result.len(), 20);
     }
-    
+
     #[test]
     fn test_hmac_sha256_basic() {
         let key = b"key";
@@ -48,7 +48,7 @@ mod tests {
         // SHA256 produit 32 bytes
         assert_eq!(result.len(), 32);
     }
-    
+
     #[test]
     fn test_hmac_sha512_basic() {
         let key = b"key";
@@ -57,7 +57,7 @@ mod tests {
         // SHA512 produit 64 bytes
         assert_eq!(result.len(), 64);
     }
-    
+
     #[test]
     fn test_hmac_different_messages() {
         let key = b"key";
@@ -65,7 +65,7 @@ mod tests {
         let result2 = hmac_sha256(key, b"message2");
         assert_ne!(result1, result2);
     }
-    
+
     #[test]
     fn test_hmac_different_keys() {
         let message = b"message";

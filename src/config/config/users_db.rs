@@ -3,10 +3,10 @@ use std::collections::HashMap;
 
 // Re-exported here so the rest of the codebase keeps importing every
 // config type from a single path (`crate::config::config::*`), as it
-use super::route_rules::RouteRule;
 use super::defaults::*;
+use super::route_rules::RouteRule;
+use super::route_rules::{CompressionConfig, RedirectProtectConfig};
 use super::runtime::RegexCondCfg;
-use super::route_rules::{RedirectProtectConfig, CompressionConfig};
 #[derive(Default, Debug, Deserialize)]
 pub struct RouteConfig {
     #[serde(default)]

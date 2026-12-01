@@ -1,13 +1,14 @@
-use crate::config::config::RouteRule;
-use crate::hyper_web::{
-    Error, HttpRequest, HttpResponse, http::StatusCode, http::header,
-    web,
-};
 use super::headers::{client_ip, is_secure_request};
-use super::routes::{build_regex_target, canonicalize_prefix, extract_username_for_tags, resolve_tag_csrf_token, substitute_proxyauth_tags, apply_hidden_blocks, login_page_redirect, login_page_redirect_target};
 use super::response::{global_proxy_inner, signed_in_cache_policy};
-use crate::network::accesslog::LogContext;
+use super::routes::{
+    apply_hidden_blocks, build_regex_target, canonicalize_prefix, extract_username_for_tags,
+    login_page_redirect, login_page_redirect_target, resolve_tag_csrf_token,
+    substitute_proxyauth_tags,
+};
 use crate::AppState;
+use crate::config::config::RouteRule;
+use crate::hyper_web::{Error, HttpRequest, HttpResponse, http::StatusCode, http::header, web};
+use crate::network::accesslog::LogContext;
 use std::path::Path;
 use tracing::warn;
 pub(crate) fn content_type_for(path: &Path) -> &'static str {
@@ -469,7 +470,11 @@ pub async fn validate_and_refresh(
 /// Nothing happens without a cookie, when renewal is off for the route,
 /// on a connection the session cookie is not accepted on, or for a
 /// `Bearer` client.
-pub async fn refresh_on_public_route(req: &HttpRequest, data: &web::Data<AppState>, rule: &RouteRule) {
+pub async fn refresh_on_public_route(
+    req: &HttpRequest,
+    data: &web::Data<AppState>,
+    rule: &RouteRule,
+) {
     if !rule.session_cookie_enabled(&data.config)
         || !rule.resolved_session_refresh(&data.config).enabled()
         || !crate::token::refresh::token_came_from_cookie(req)
@@ -556,4 +561,3 @@ pub async fn global_proxy(
         Err(e) => Err(e),
     }
 }
-

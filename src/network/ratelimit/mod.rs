@@ -66,8 +66,8 @@ pub use adaptive::cpu_percent;
 pub use cap::{Cap, CapPage, parse_net};
 #[allow(unused_imports)]
 pub use config::{
-    AdaptiveConfig, BandwidthMax, CostRule, IMPLICIT_CEILING_FACTOR, PenaltyConfig,
-    Quota, RateLimitConfig, RateLimitKey,
+    AdaptiveConfig, BandwidthMax, CostRule, IMPLICIT_CEILING_FACTOR, PenaltyConfig, Quota,
+    RateLimitConfig, RateLimitKey,
 };
 #[allow(unused_imports)]
 pub use gcra::{Decision, Limiter};
@@ -85,5 +85,3 @@ pub const AUTH_PATHS: &[&str] = &[
     "/auth/registry",
     "/adm/auth/totp/get",
 ];
-
-

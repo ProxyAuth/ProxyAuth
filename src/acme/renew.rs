@@ -56,8 +56,8 @@ pub fn needs_dns01(names: &[String]) -> bool {
 /// API across 0.8.x point releases can't silently change what gets
 /// printed to an operator who is about to paste it into a DNS zone.
 fn dns01_txt_value(key_auth: &str) -> String {
-    use crate::encoders::compat::{b64_encode as url_safe_encode};
-    
+    use crate::encoders::compat::b64_encode as url_safe_encode;
+
     let digest_hash = ring::digest::digest(&ring::digest::SHA256, key_auth.as_bytes());
     let digest = digest_hash.as_ref();
     url_safe_encode(&digest)

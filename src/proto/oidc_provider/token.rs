@@ -38,14 +38,13 @@
 //!    whoever intercepted it.
 
 use crate::config::config::AppState;
+use crate::encoders::compat::{b64_encode, general_purpose};
 use crate::hyper_web::{HttpRequest, HttpResponse, web};
 use crate::network::proxy::{find_vhost_route, request_host};
 use crate::proto::oidc_provider::authcode;
 use crate::proto::oidc_provider::jwt::signing_key;
 use crate::token::auth::verify_password;
-use crate::encoders::compat::{b64_encode, general_purpose};
 use serde::{Deserialize, Serialize};
-
 
 use time::OffsetDateTime;
 
@@ -132,7 +131,13 @@ fn verify_pkce(code_verifier: &str, code_challenge: &str) -> bool {
     let hash_obj = ring::digest::digest(&ring::digest::SHA256, code_verifier.as_bytes());
     let hash = hash_obj.as_ref();
     let computed = b64_encode(&hash);
-    computed.len() == code_challenge.len() && { let mut result = 0u8; for i in 0..computed.len() { result |= computed.as_bytes()[i] ^ code_challenge.as_bytes()[i]; } result == 0}
+    computed.len() == code_challenge.len() && {
+        let mut result = 0u8;
+        for i in 0..computed.len() {
+            result |= computed.as_bytes()[i] ^ code_challenge.as_bytes()[i];
+        }
+        result == 0
+    }
 }
 
 pub async fn token_handler(

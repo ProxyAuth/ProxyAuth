@@ -566,5 +566,3 @@ async fn write_users_to_database(
         }
     }
 }
-
-

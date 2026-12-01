@@ -270,7 +270,10 @@ mod tests {
     fn validate_post_form_token() {
         let secret = "s3cr3t";
         let tok = make_csrf_token(secret);
-        let body = format!("a=1&csrf_token={}", proxyauth::encoders::urlencoding::encode_url(&tok));
+        let body = format!(
+            "a=1&csrf_token={}",
+            proxyauth::encoders::urlencoding::encode_url(&tok)
+        );
 
         let req = TestRequest::post()
             .uri("/api")

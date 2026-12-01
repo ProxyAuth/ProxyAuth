@@ -1,4 +1,3 @@
-
 use proxyauth::hyper_web::{App, HttpResponse, HttpServer, web};
 use std::net::TcpListener;
 
@@ -32,9 +31,11 @@ async fn minimal_channel_test() {
         .await
         .expect("server must stop after shutdown");
 
-    assert!(client
-        .get(format!("http://127.0.0.1:{port}/hello"))
-        .send()
-        .await
-        .is_err());
+    assert!(
+        client
+            .get(format!("http://127.0.0.1:{port}/hello"))
+            .send()
+            .await
+            .is_err()
+    );
 }

@@ -15,10 +15,10 @@ use std::sync::Arc;
 
 // Re-exported here so the rest of the codebase keeps importing every
 // config type from a single path (`crate::config::config::*`), as it
-use super::route_rules::{CompiledAllow, RegexCond};
-use super::users_db::AllowRegexCfg;
 use super::app_config::AppConfig;
 use super::defaults::*;
+use super::route_rules::{CompiledAllow, RegexCond};
+use super::users_db::AllowRegexCfg;
 pub fn load_config(path: &str) -> Arc<AppConfig> {
     let config_str = fs::read_to_string(path).expect("Could not read config.json file");
     let mut config: AppConfig =

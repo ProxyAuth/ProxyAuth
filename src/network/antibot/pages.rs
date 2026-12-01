@@ -1,4 +1,3 @@
-
 pub const SCRIPT_HTML: &str = r##"<div class="centered-div" id="pa-antibot">
   <p id="status">__PREPARING__</p>
   <div id="progress" style="display:block"><div class="bar-inner" id="pa-fill"></div></div>

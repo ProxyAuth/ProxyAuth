@@ -28,8 +28,8 @@ use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use time::OffsetDateTime;
 use crate::totp::{Algorithm, TOTP};
+use time::OffsetDateTime;
 use tracing::{error, info, warn};
 
 pub enum EitherAuth {
@@ -261,9 +261,7 @@ pub async fn check_login_credentials<'a>(
             return LoginResult::Denied("Missing TOTP secret");
         };
 
-        let Some(decoded_secret) =
-            crate::encoders::base32::decode_base32_opt(totp_key)
-        else {
+        let Some(decoded_secret) = crate::encoders::base32::decode_base32_opt(totp_key) else {
             warn!(
                 "Invalid base32 TOTP secret for user {}",
                 matched_user.username
@@ -282,7 +280,13 @@ pub async fn check_login_credentials<'a>(
         // SECURITY: constant-time comparison — see the identical
         // comment at /auth's own original TOTP check for why a plain
         // `!=` here would leak timing information.
-        if !generated_code.len() == totp_code.len() && { let mut result = 0u8; for i in 0..generated_code.len() { result |= generated_code.as_bytes()[i] ^ totp_code.as_bytes()[i]; } result == 0} {
+        if !generated_code.len() == totp_code.len() && {
+            let mut result = 0u8;
+            for i in 0..generated_code.len() {
+                result |= generated_code.as_bytes()[i] ^ totp_code.as_bytes()[i];
+            }
+            result == 0
+        } {
             warn!("Invalid TOTP code for user {}", matched_user.username);
             return LoginResult::Denied("Invalid TOTP code");
         }
@@ -785,14 +789,13 @@ pub async fn auth(
                 }
             };
 
-            let decoded_secret =
-                match crate::encoders::base32::decode_base32_opt(totp_key) {
-                    Some(bytes) => bytes,
-                    None => {
-                        warn!("Invalid base32 TOTP secret for user {}", user.username);
-                        return render_error_page(&req, data.clone(), "Internal TOTP error").await;
-                    }
-                };
+            let decoded_secret = match crate::encoders::base32::decode_base32_opt(totp_key) {
+                Some(bytes) => bytes,
+                None => {
+                    warn!("Invalid base32 TOTP secret for user {}", user.username);
+                    return render_error_page(&req, data.clone(), "Internal TOTP error").await;
+                }
+            };
 
             let totp = TOTP::new(Algorithm::SHA512, 6, 0, 30, decoded_secret)
                 .expect("TOTP creation failed");
@@ -806,7 +809,13 @@ pub async fn auth(
             // SECURITY: constant-time comparison — a plain `!=` on the
             // 6-digit code leaks timing information about how many
             // leading digits matched.
-            if !generated_code.len() == totp_code.len() && { let mut result = 0u8; for i in 0..generated_code.len() { result |= generated_code.as_bytes()[i] ^ totp_code.as_bytes()[i]; } result == 0} {
+            if !generated_code.len() == totp_code.len() && {
+                let mut result = 0u8;
+                for i in 0..generated_code.len() {
+                    result |= generated_code.as_bytes()[i] ^ totp_code.as_bytes()[i];
+                }
+                result == 0
+            } {
                 warn!("Invalid TOTP code for user {}", user.username);
                 return render_error_page(&req, data.clone(), "Invalid TOTP code").await;
             }

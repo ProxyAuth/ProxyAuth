@@ -1,10 +1,10 @@
+use crate::encoders::compat::{b64_decode as B64_decode, b64_encode as B64_encode};
 use crate::hyper_web::HttpRequest;
 use crate::hyper_web::HttpResponseBuilder;
 use crate::hyper_web::http::{
     StatusCode,
     header::{CONTENT_TYPE as CONTENT_TYPE_H, HeaderValue as HeaderValueH},
 };
-use crate::encoders::compat::{b64_encode as B64_encode, b64_decode as B64_decode};
 use blake3;
 use bytes::Bytes;
 use dashmap::DashMap;
@@ -314,7 +314,13 @@ pub fn verify_csrf_token(secret: &str, token: &str) -> bool {
     let key = blake3::hash(secret.as_bytes());
     let expected = blake3::keyed_hash(key.as_bytes(), &payload);
 
-    if expected.as_bytes().len() != sig_b.len() || { let mut result = 0u8; for i in 0..expected.as_bytes().len() { result |= expected.as_bytes()[i] ^ sig_b[i]; } result != 0} {
+    if expected.as_bytes().len() != sig_b.len() || {
+        let mut result = 0u8;
+        for i in 0..expected.as_bytes().len() {
+            result |= expected.as_bytes()[i] ^ sig_b[i];
+        }
+        result != 0
+    } {
         return false;
     }
 

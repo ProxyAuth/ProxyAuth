@@ -1,6 +1,9 @@
-use super::*;
-use super::config::{AntiBotConfig, Traffic, Page, SoftwareGuard, LockdownState, LoadLevel, CoreUsage, LockdownRule, LockdownSpec, LoadScope, LevelCount};
+use super::config::{
+    AntiBotConfig, CoreUsage, LevelCount, LoadLevel, LoadScope, LockdownRule, LockdownSpec,
+    LockdownState, Page, SoftwareGuard, Traffic,
+};
 use super::detector::{Detector, csv_writer};
+use super::*;
 
 pub struct Rule {
     pub cfg: AntiBotConfig,
@@ -694,8 +697,13 @@ fn mac(key: &[u8; 32], data: &str) -> String {
 }
 
 pub fn ct_eq(a: &str, b: &str) -> bool {
-    
-    a.len() == b.len() && { let mut result = 0u8; for i in 0..a.len() { result |= a.as_bytes()[i] ^ b.as_bytes()[i]; } result == 0}
+    a.len() == b.len() && {
+        let mut result = 0u8;
+        for i in 0..a.len() {
+            result |= a.as_bytes()[i] ^ b.as_bytes()[i];
+        }
+        result == 0
+    }
 }
 
 pub fn user_agent(req: &ServiceRequest) -> String {
@@ -871,4 +879,3 @@ pub fn percent_decode(v: &str) -> String {
 }
 
 // ───────────────────────────────────────────── middleware
-

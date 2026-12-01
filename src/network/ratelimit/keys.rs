@@ -7,19 +7,17 @@ use std::{
     time::Duration,
 };
 
+use crate::AppState;
 use crate::config::config::RouteRule;
 use crate::hyper_web::dev::ServiceRequest;
 use crate::hyper_web::http::header;
 use crate::network::proxy::{find_vhost_route, match_route_idx};
 use crate::token::security::extract_token_user;
-use crate::AppState;
 
-use super::{
-    Cap, CapPage, IMPLICIT_CEILING_FACTOR, RateLimitConfig, RateLimitKey, Quota,
-};
-use crate::hyper_web::HttpResponse;
 use super::adaptive::start_cpu_sampler;
 use super::gcra::Limiter;
+use super::{Cap, CapPage, IMPLICIT_CEILING_FACTOR, Quota, RateLimitConfig, RateLimitKey};
+use crate::hyper_web::HttpResponse;
 
 // ─── Table des limiteurs (construite au démarrage) ───────────────────
 
@@ -335,9 +333,8 @@ impl RateLimiters {
                         .exclude
                         .iter()
                         .map(|r| {
-                            regex::Regex::new(r).map_err(|e| {
-                                format!("{place}.exclude: invalid regex {r:?}: {e}")
-                            })
+                            regex::Regex::new(r)
+                                .map_err(|e| format!("{place}.exclude: invalid regex {r:?}: {e}"))
                         })
                         .collect::<Result<Vec<_>, String>>()?;
                     let c = super::cap::build_cap_with_limiter(

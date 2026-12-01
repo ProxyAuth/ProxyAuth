@@ -1,7 +1,7 @@
-use super::*;
-use super::config::{SoftwareGuard, LockdownState, OnSoftware};
-use super::rule::{now_ms, query_param};
+use super::config::{LockdownState, OnSoftware, SoftwareGuard};
 use super::pages::{MAIN_JS, WORKER_JS};
+use super::rule::{now_ms, query_param};
+use super::*;
 
 pub const JS_PREFIX: &str = "/.proxyauth/antibot/js/";
 

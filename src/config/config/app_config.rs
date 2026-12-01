@@ -1,10 +1,10 @@
+use crate::network::ipnet::IpNet;
 use crate::network::stats::RequestStats;
 use crate::revoke::db::RevokedTokenMap;
 use crate::smtp::smtp::SmtpConfig;
 use crate::stats::tokencount::CounterToken;
 use arc_swap::ArcSwap;
 use dashmap::DashMap;
-use crate::network::ipnet::IpNet;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -14,14 +14,14 @@ use std::sync::Arc;
 
 // Re-exported here so the rest of the codebase keeps importing every
 // config type from a single path (`crate::config::config::*`), as it
-use super::route_rules::RouteRule;
-use super::users_db::{User, DatabaseConfig, RouteConfig};
-use super::defaults::*;
 use super::defaults::deserialize_host;
-use super::runtime::deserialize_log_map;
-use super::route_rules::{AcmeConfig, CompressionConfig, LoggingConfig};
-use super::route_rules::{IpBlocklistSource, BlakegateEndpoint};
+use super::defaults::*;
+use super::route_rules::RouteRule;
 use super::route_rules::default_session_refresh_grace_secs;
+use super::route_rules::{AcmeConfig, CompressionConfig, LoggingConfig};
+use super::route_rules::{BlakegateEndpoint, IpBlocklistSource};
+use super::runtime::deserialize_log_map;
+use super::users_db::{DatabaseConfig, RouteConfig, User};
 #[derive(Debug, Deserialize, Default)]
 pub struct AppConfig {
     pub token_expiry_seconds: i64,
@@ -685,4 +685,3 @@ pub struct AuthRequest {
     pub totp_code: Option<String>,
     pub csrf_token: Option<String>,
 }
-

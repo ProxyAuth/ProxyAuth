@@ -1,5 +1,5 @@
+use crate::helpers::antibot::{pass_is_valid, register_pending, register_pending_with};
 use proxyauth::network::antibot::*;
-use crate::helpers::antibot::{register_pending, register_pending_with, pass_is_valid};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -85,7 +85,7 @@ fn per_challenge_key_script_once_solution_once() {
             &mut buf,
         )
         .unwrap();
-        
+
         (b64_compat::b64_encode(&iv), b64_compat::b64_encode(&buf))
     };
     let (iv, c) = seal(&key, r#"{"nonce":"42","redir":"/a b"}"#);
@@ -305,8 +305,7 @@ fn on_software_in_load_levels() {
         "5 clients without a GPU: refuse"
     );
     let bad: AntiBotConfig =
-        serde_yaml::from_str("{ load_levels: [ { request: 5, on_software: refuse } ] }")
-            .unwrap();
+        serde_yaml::from_str("{ load_levels: [ { request: 5, on_software: refuse } ] }").unwrap();
     assert!(validate(&bad, "t").is_err(), "needs gpu_check");
 }
 
@@ -394,9 +393,7 @@ fn lockdown_switches_everything_on() {
     assert!(l.active(8000) && l.refuses(8000, LockdownRule::NonBrowsers));
     let f = rule.flags_at(8000);
     assert!(
-        f & FLAG_WEBGL != 0
-            && f & FLAG_REJECT_HEADLESS != 0
-            && f & FLAG_REJECT_SOFTWARE_GL != 0,
+        f & FLAG_WEBGL != 0 && f & FLAG_REJECT_HEADLESS != 0 && f & FLAG_REJECT_SOFTWARE_GL != 0,
         "all checks forced on"
     );
     l.update(8025, &rule.traffic, None);
@@ -411,10 +408,8 @@ fn lockdown_switches_everything_on() {
         vec![LockdownRule::NonBrowsers, LockdownRule::Crawlers]
     );
     assert!(
-        serde_yaml::from_str::<AntiBotConfig>(
-            "{ lockdown: { request: 5, refuse: [everything] } }"
-        )
-        .is_err()
+        serde_yaml::from_str::<AntiBotConfig>("{ lockdown: { request: 5, refuse: [everything] } }")
+            .is_err()
     );
 }
 
@@ -530,8 +525,7 @@ fn gpu_check_flow() {
     // A wrong nonce, a timeout, no GPU at all.
     let (t2, _) = register_pending_with("{}".into(), "ip", "UA", 120, Some(&g));
     serve_script(&t2, "ip", "UA").unwrap();
-    let st: serde_json::Value =
-        serde_json::from_str(&gpu_start(&t2, "ip", "UA").unwrap()).unwrap();
+    let st: serde_json::Value = serde_json::from_str(&gpu_start(&t2, "ip", "UA").unwrap()).unwrap();
     let seed = st["seed"].as_u64().unwrap() as u32;
     let bad = (0u32..)
         .find(|n| !gpu_meets(gpu_hash(seed, *n), 16))
@@ -568,8 +562,7 @@ fn gpu_check_flow() {
     ));
     let (t5, _) = register_pending_with("{}".into(), "ip", "UA", 120, Some(&h));
     serve_script(&t5, "ip", "UA").unwrap();
-    let st: serde_json::Value =
-        serde_json::from_str(&gpu_start(&t5, "ip", "UA").unwrap()).unwrap();
+    let st: serde_json::Value = serde_json::from_str(&gpu_start(&t5, "ip", "UA").unwrap()).unwrap();
     let seed = st["seed"].as_u64().unwrap() as u32;
     let n = (0u32..)
         .find(|n| gpu_meets(gpu_hash(seed, *n), 16))
@@ -587,8 +580,7 @@ fn gpu_check_flow() {
     assert_eq!(gpu_penalty(&t5), 12, "3 steps = 12 bits");
     let (t6, _) = register_pending_with("{}".into(), "ip", "UA", 120, Some(&h));
     serve_script(&t6, "ip", "UA").unwrap();
-    let st: serde_json::Value =
-        serde_json::from_str(&gpu_start(&t6, "ip", "UA").unwrap()).unwrap();
+    let st: serde_json::Value = serde_json::from_str(&gpu_start(&t6, "ip", "UA").unwrap()).unwrap();
     let seed = st["seed"].as_u64().unwrap() as u32;
     let n = (0u32..)
         .find(|n| gpu_meets(gpu_hash(seed, *n), 16))
@@ -609,8 +601,7 @@ fn gpu_check_flow() {
             && !no_hardware_gpu("hardware")
     );
     let c: AntiBotConfig =
-        serde_yaml::from_str("{ gpu_check: { on_software: refuse, software_extra: 9 } }")
-            .unwrap();
+        serde_yaml::from_str("{ gpu_check: { on_software: refuse, software_extra: 9 } }").unwrap();
     assert!(validate(&c, "t").is_err());
     let c: AntiBotConfig = serde_yaml::from_str("{ gpu_check: { bits: 40 } }").unwrap();
     assert!(validate(&c, "t").is_err());
@@ -876,8 +867,7 @@ fn config_random_choices_start_delay_and_load_levels() {
 
 #[test]
 fn activation_threshold_and_hold() {
-    let c: AntiBotConfig =
-        serde_yaml::from_str("{ request: 20, period: 10, hold: 30s }").unwrap();
+    let c: AntiBotConfig = serde_yaml::from_str("{ request: 20, period: 10, hold: 30s }").unwrap();
     validate(&c, "t").unwrap();
     let rule = Rule {
         cfg: c,

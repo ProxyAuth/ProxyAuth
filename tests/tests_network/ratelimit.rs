@@ -1,18 +1,21 @@
-use proxyauth::network::ratelimit::*;
 use proxyauth::config::config::RouteConfig;
+use proxyauth::network::ratelimit::*;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use proxyauth::network::proxy::init_routes_order;
 use crate::helpers::routes::reset_routes_order;
+use proxyauth::network::proxy::init_routes_order;
 
 /// Les tests partagent le `static` `ORDERED_ROUTE_IDX` — un seul thread
 /// peut appeler `init_routes_order` à la fois, sinon un test écrase le
 /// cache du suivant et les deux échouent.
 static ROUTES_ORDER_LOCK: Mutex<()> = Mutex::new(());
 
-fn with_routes_order<R>(routes: RouteConfig, f: impl FnOnce(&[proxyauth::config::config::RouteRule]) -> R) -> R {
+fn with_routes_order<R>(
+    routes: RouteConfig,
+    f: impl FnOnce(&[proxyauth::config::config::RouteRule]) -> R,
+) -> R {
     let _guard = ROUTES_ORDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     reset_routes_order();
     let expanded = routes.expand_vhost_groups().routes;
@@ -200,9 +203,9 @@ vhosts:
         assert!(matches!(b.limiter.check("*"), Decision::Deny { .. }));
         assert_eq!(&a.page.body()[..], b"<h1>busy</h1>");
         assert_eq!(a.page.content_type, "text/html; charset=utf-8");
-    // Who is subject to the cap.
-    let ip = |s: &str| Some(s.parse::<std::net::IpAddr>().unwrap());
-    assert!(a.applies_to(ip("203.0.113.9")), "no lists: everyone");
+        // Who is subject to the cap.
+        let ip = |s: &str| Some(s.parse::<std::net::IpAddr>().unwrap());
+        assert!(a.applies_to(ip("203.0.113.9")), "no lists: everyone");
     });
 
     let filtered_yaml = yaml.replace(
@@ -212,11 +215,19 @@ vhosts:
     let routes2: RouteConfig = serde_yaml::from_str(&filtered_yaml).unwrap();
     with_routes_order(routes2, |routes2| {
         let rl2 = RateLimiters::from_routes(routes2).unwrap();
-        let c = rl2.resolve_cap(routes2, "/", Some("app.example.com")).unwrap();
+        let c = rl2
+            .resolve_cap(routes2, "/", Some("app.example.com"))
+            .unwrap();
         let ip = |s: &str| Some(s.parse::<std::net::IpAddr>().unwrap());
-        assert!(c.applies_to(ip("203.0.113.9")), "an outside address is capped");
+        assert!(
+            c.applies_to(ip("203.0.113.9")),
+            "an outside address is capped"
+        );
         assert!(c.applies_to(ip("2001:db8::1")));
-        assert!(!c.applies_to(ip("192.168.0.42")), "the internal network never is");
+        assert!(
+            !c.applies_to(ip("192.168.0.42")),
+            "the internal network never is"
+        );
         assert!(!c.applies_to(ip("fe80::1234")));
         assert!(!c.applies_to(ip("10.1.2.3")), "a single address works too");
         assert!(c.applies_to(None), "unknown address: capped");
@@ -425,7 +436,7 @@ routes:
 
     for bad in [
         "limit_req_per_sec: 1\nburst: 5\ncosts: [{ regex: 'x', cost: 6 }]", // cost > burst
-        "limit_req_per_sec: 1\ncosts: [{ cost: 2 }]", // no regex nor methods
+        "limit_req_per_sec: 1\ncosts: [{ cost: 2 }]",                       // no regex nor methods
         "limit_req_per_sec: 1\npenalty: { factor: 2 }", // penalty without timeout
         "limit_req_per_sec: 1\ntimeout: 10\npenalty: { factor: 1 }", // factor < 2
         "limit_req_per_sec: 1\nadaptive: { cpu_threshold: 100 }", // threshold out of range

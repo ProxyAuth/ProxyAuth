@@ -44,7 +44,10 @@ impl Cap {
 pub fn parse_net(entry: &str) -> Result<crate::network::ipnet::IpNet, String> {
     let e = entry.trim();
     e.parse::<crate::network::ipnet::IpNet>()
-        .or_else(|_| e.parse::<std::net::IpAddr>().map(crate::network::ipnet::IpNet::from))
+        .or_else(|_| {
+            e.parse::<std::net::IpAddr>()
+                .map(crate::network::ipnet::IpNet::from)
+        })
         .map_err(|_| {
             format!(
                 "{entry:?} is not an IP address or a CIDR network (e.g. 192.168.0.0/24, fe80::/64)"

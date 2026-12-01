@@ -1,14 +1,11 @@
+use super::headers::{check_backend_session, is_secure_request};
 use crate::config::config::RouteRule;
-use crate::hyper_web::{
-    HttpRequest, HttpResponse, http::header,
-    web,
-};
-use super::headers::{is_secure_request, check_backend_session};
+use crate::hyper_web::{HttpRequest, HttpResponse, http::header, web};
 use crate::network::canonical_url::canonicalize_path_for_match;
 use crate::{AppConfig, AppState};
 
-use hyper::Uri;
 use crate::network::ipnet::IpNet;
+use hyper::Uri;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use std::net::IpAddr;
@@ -22,10 +19,7 @@ use tracing::warn;
 /// la session était perdue dès qu'un autre cookie (consentement d'une régie,
 /// statistiques…) arrivait avant `session_token`. Les autres cookies ne sont
 /// ni lus ni modifiés ici.
-pub fn request_cookie<'a>(
-    req: &'a crate::hyper_web::HttpRequest,
-    name: &str,
-) -> Option<&'a str> {
+pub fn request_cookie<'a>(req: &'a crate::hyper_web::HttpRequest, name: &str) -> Option<&'a str> {
     req.headers()
         .get_all(crate::hyper_web::http::header::COOKIE)
         .iter()
@@ -219,7 +213,10 @@ pub fn ip_allowed(ip: Option<IpAddr>, rule: &RouteRule) -> bool {
 
 pub fn init_routes_order(routes: &[RouteRule]) {
     ORDERED_ROUTE_IDX.store(Some(Arc::new(build_route_order(routes))));
-    ORDERED_ROUTE_IDX_SRC.store(routes.as_ptr() as usize, std::sync::atomic::Ordering::SeqCst);
+    ORDERED_ROUTE_IDX_SRC.store(
+        routes.as_ptr() as usize,
+        std::sync::atomic::Ordering::SeqCst,
+    );
 }
 
 /// Validates every `log_file` in routes: must be a simple filename
@@ -1109,7 +1106,8 @@ pub fn match_route_idx(raw_path: &str, host: Option<&str>, routes: &[RouteRule])
             // rebuild below, which is cheap (tens of items, one sort).
             // In production `init_routes` is called once at startup on
             // the one table that serves traffic, so this is always a hit.
-            if ORDERED_ROUTE_IDX_SRC.load(std::sync::atomic::Ordering::SeqCst) == routes.as_ptr() as usize
+            if ORDERED_ROUTE_IDX_SRC.load(std::sync::atomic::Ordering::SeqCst)
+                == routes.as_ptr() as usize
                 && order.iter().all(|&i| i < routes.len())
             {
                 for exact_pass in [true, false] {
@@ -1146,4 +1144,3 @@ pub fn match_route<'a>(
 ) -> Option<&'a RouteRule> {
     match_route_idx(raw_path, host, routes).map(|i| &routes[i])
 }
-

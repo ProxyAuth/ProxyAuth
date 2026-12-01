@@ -283,6 +283,5 @@ async fn hyper_server_end_to_end() {
     // Plus personne n'écoute.
     assert!(h1.get(format!("{base}/hello")).send().await.is_err());
 
-
     let _ = Method::GET;
 }

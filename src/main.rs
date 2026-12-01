@@ -17,9 +17,9 @@ mod adm;
 mod build;
 mod cli;
 mod config;
+mod crypto;
 mod databases;
 mod encoders;
-mod crypto;
 
 #[allow(dead_code, unused_imports)]
 mod hyper_web;
@@ -32,8 +32,8 @@ mod revoke;
 mod smtp;
 mod stats;
 mod tls;
-mod totp;
 mod token;
+mod totp;
 
 use crate::adm::registry_otp::{get_otpauth_uri, get_otpauth_uri_option, reset_otp_route};
 use crate::adm::revoke::revoke_route;
@@ -888,11 +888,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     .map(str::trim)
                                     .filter(|l| !l.is_empty() && !l.starts_with('#'))
                                     .filter_map(|l| {
-                                        l.parse::<crate::network::ipnet::IpNet>().ok().or_else(|| {
-                                            l.parse::<std::net::IpAddr>()
-                                                .ok()
-                                                .map(crate::network::ipnet::IpNet::from)
-                                        })
+                                        l.parse::<crate::network::ipnet::IpNet>().ok().or_else(
+                                            || {
+                                                l.parse::<std::net::IpAddr>()
+                                                    .ok()
+                                                    .map(crate::network::ipnet::IpNet::from)
+                                            },
+                                        )
                                     }),
                             );
                         }
@@ -942,8 +944,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    let redirect_protect_url_ips: Arc<DashMap<String, (Vec<crate::network::ipnet::IpNet>, Vec<crate::network::ipnet::IpNet>)>> =
-        Arc::new(DashMap::new());
+    let redirect_protect_url_ips: Arc<
+        DashMap<
+            String,
+            (
+                Vec<crate::network::ipnet::IpNet>,
+                Vec<crate::network::ipnet::IpNet>,
+            ),
+        >,
+    > = Arc::new(DashMap::new());
     let any_redirect_protect_urls = routes.routes.iter().any(|r| {
         r.redirect_protect
             .as_ref()

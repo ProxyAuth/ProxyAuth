@@ -7,10 +7,10 @@ use proxyauth::hyper_web::cookie::Cookie;
 use proxyauth::hyper_web::http::StatusCode;
 use proxyauth::network::stats::{RequestStats, spawn_stats_ticker};
 use proxyauth::token::security::issue_token;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 use proxyauth::totp::Algorithm;
 use proxyauth::totp::TOTP;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 #[cfg(test)]
 mod tests {
@@ -715,7 +715,9 @@ mod tests {
     async fn auth_totp_success_sets_cookie_and_redirects() {
         use proxyauth::encoders::base32 as base32_internal;
         let raw_secret: [u8; 20] = *b"0123456789ABCDEFGHIJ";
-        let b32 = base32_internal::encode_base32(&raw_secret).trim_end_matches("=").to_string();
+        let b32 = base32_internal::encode_base32(&raw_secret)
+            .trim_end_matches("=")
+            .to_string();
 
         let user = User {
             username: "carol".into(),

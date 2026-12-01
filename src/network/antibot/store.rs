@@ -1,6 +1,6 @@
-use super::*;
 use super::detector::{Detector, Offender};
 use super::rule::{REGISTRY, now_ms};
+use super::*;
 
 #[derive(Serialize, Deserialize)]
 pub struct StoredOffender {

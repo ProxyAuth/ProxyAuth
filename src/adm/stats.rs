@@ -44,7 +44,15 @@ pub(crate) fn is_valid_admin_token(req: &HttpRequest, data: &web::Data<AppState>
         .get("X-Auth-Token")
         .and_then(|v| v.to_str().ok());
     match provided {
-        Some(token) => token.len() == expected.len() && { let mut result = 0u8; for i in 0..token.len() { result |= token.as_bytes()[i] ^ expected.as_bytes()[i]; } result == 0},
+        Some(token) => {
+            token.len() == expected.len() && {
+                let mut result = 0u8;
+                for i in 0..token.len() {
+                    result |= token.as_bytes()[i] ^ expected.as_bytes()[i];
+                }
+                result == 0
+            }
+        }
         None => false,
     }
 }

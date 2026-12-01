@@ -81,7 +81,6 @@ async fn wait_shutdown(shutdown: &AtomicBool) {
     }
 }
 
-
 fn install_signal_handlers() {
     SIGNALS.call_once(|| {
         let fut = async {
@@ -353,7 +352,9 @@ where
         };
 
         let shutdown = Arc::new(AtomicBool::new(false));
-        let server_handle = ServerHandle { shutdown: shutdown.clone() };
+        let server_handle = ServerHandle {
+            shutdown: shutdown.clone(),
+        };
         if let Some(mut siblings) = per_worker {
             // Worker 0 reprend les sockets d'origine.
             let mut sets: Vec<Vec<std::net::TcpListener>> = Vec::with_capacity(n);
@@ -369,12 +370,24 @@ where
                 let spawned = std::thread::Builder::new()
                     .name(format!("proxyauth-worker-{idx}"))
                     .spawn(move || {
-                        let res =
-                            run_worker(idx, factory, Source::Listeners(set), cfg, load, opts, shutdown_for_worker);
+                        let res = run_worker(
+                            idx,
+                            factory,
+                            Source::Listeners(set),
+                            cfg,
+                            load,
+                            opts,
+                            shutdown_for_worker,
+                        );
                         let _ = tx.send(res);
                     });
                 if let Err(e) = spawned {
-                    return Server::failed(e, ServerHandle { shutdown: shutdown.clone() });
+                    return Server::failed(
+                        e,
+                        ServerHandle {
+                            shutdown: shutdown.clone(),
+                        },
+                    );
                 }
                 done.push(rx);
             }
@@ -393,12 +406,23 @@ where
                     .name(format!("proxyauth-worker-{idx}"))
                     .spawn(move || {
                         let res = run_worker(
-                            idx, factory, Source::Channel(conn_rx), cfg, load, opts, shutdown_for_worker,
+                            idx,
+                            factory,
+                            Source::Channel(conn_rx),
+                            cfg,
+                            load,
+                            opts,
+                            shutdown_for_worker,
                         );
                         let _ = tx.send(res);
                     });
                 if let Err(e) = spawned {
-                    return Server::failed(e, ServerHandle { shutdown: shutdown.clone() });
+                    return Server::failed(
+                        e,
+                        ServerHandle {
+                            shutdown: shutdown.clone(),
+                        },
+                    );
                 }
                 done.push(rx);
             }
@@ -415,7 +439,12 @@ where
                     let _ = tx.send(res);
                 });
             if let Err(e) = spawned {
-                return Server::failed(e, ServerHandle { shutdown: shutdown.clone() });
+                return Server::failed(
+                    e,
+                    ServerHandle {
+                        shutdown: shutdown.clone(),
+                    },
+                );
             }
             done.push(rx);
         }
@@ -492,7 +521,12 @@ impl Server {
     /// Consume le serveur et renvoie son handle.
     ///
     /// Pratique dans les tests : `let (server_handle, server) = Server::into_parts(server);`
-    pub fn into_parts(self) -> (ServerHandle, Pin<Box<dyn Future<Output = io::Result<()>> + Send>>) {
+    pub fn into_parts(
+        self,
+    ) -> (
+        ServerHandle,
+        Pin<Box<dyn Future<Output = io::Result<()>> + Send>>,
+    ) {
         (self.handle.clone(), self.fut)
     }
 }
@@ -607,7 +641,6 @@ fn run_acceptor(
     max: usize,
     shutdown: Arc<AtomicBool>,
 ) -> io::Result<()> {
-
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -718,9 +751,8 @@ fn run_worker<F>(
     shutdown: Arc<AtomicBool>,
 ) -> io::Result<()>
 where
-    F: Fn() -> App
+    F: Fn() -> App,
 {
-
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -921,7 +953,6 @@ async fn handle_connection(
     shutdown: Arc<AtomicBool>,
     _guard: LoadGuard,
 ) {
-
     let Some(tls) = cfg.tls else {
         serve(
             TokioIo::new(stream),
@@ -994,7 +1025,6 @@ async fn serve<I>(
 ) where
     I: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
 {
-
     let svc = hyper::service::service_fn(move |req: Request<Incoming>| {
         let app = app.clone();
         async move { Ok::<_, Infallible>(handle(app, req, peer, local_addr, secure).await) }
@@ -1021,8 +1051,14 @@ async fn serve<I>(
 
     match protocol {
         // Upgrades (WebSocket) acceptés : HTTP/1.1, ou détection auto.
-        ConnProtocol::Http1 => drive!(builders.h1.serve_connection(io, svc).with_upgrades(), &shutdown),
-        ConnProtocol::Auto => drive!(builders.auto.serve_connection_with_upgrades(io, svc), &shutdown),
+        ConnProtocol::Http1 => drive!(
+            builders.h1.serve_connection(io, svc).with_upgrades(),
+            &shutdown
+        ),
+        ConnProtocol::Auto => drive!(
+            builders.auto.serve_connection_with_upgrades(io, svc),
+            &shutdown
+        ),
         // HTTP/2 seul : pas d'upgrade HTTP/1.1 possible.
         ConnProtocol::Http2 => drive!(builders.h2.serve_connection(io, svc), &shutdown),
     }

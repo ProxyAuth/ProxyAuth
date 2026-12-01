@@ -1,10 +1,10 @@
 #[cfg(test)]
 mod tests {
+    use crate::helpers::routes::reset_routes_order;
     use proxyauth::config::config::{AppConfig, RouteRule};
     use proxyauth::network::proxy::{
         find_route_for_redirect_path, init_routes_order, match_route_idx, resolve_tag_csrf_token,
     };
-    use crate::helpers::routes::reset_routes_order;
     use std::sync::Mutex;
 
     /// Les tests partagent le `static` `ORDERED_ROUTE_IDX` — un seul
@@ -50,7 +50,8 @@ mod tests {
             None => String::new(),
         };
         let json = format!(r#"{{"prefix": "{prefix}"{csrf_field}}}"#);
-        serde_json::from_str(&json).expect("RouteRule must deserialize with just prefix + optional csrf_token")
+        serde_json::from_str(&json)
+            .expect("RouteRule must deserialize with just prefix + optional csrf_token")
     }
 
     /// `token_expiry_seconds`/`secret`/`users` are `AppConfig`'s only
@@ -65,7 +66,9 @@ mod tests {
         let json = format!(
             r#"{{"token_expiry_seconds": 3600, "secret": "test-secret", "users": [], "log": {{"type": "disabled"}}{csrf_field}}}"#
         );
-        serde_json::from_str(&json).expect("AppConfig must deserialize with just the required fields + optional csrf_token")
+        serde_json::from_str(&json).expect(
+            "AppConfig must deserialize with just the required fields + optional csrf_token",
+        )
     }
 
     #[test]
@@ -162,10 +165,7 @@ mod tests {
         // Swap the listing order -> the vhost-specific one wins instead,
         // confirming this really is list-order-dependent, not some
         // fixed "catch-all always wins" rule.
-        let routes_swapped = vec![
-            rule("/", &["demo.proxyauth.app"]),
-            rule("/", &[]),
-        ];
+        let routes_swapped = vec![rule("/", &["demo.proxyauth.app"]), rule("/", &[])];
         with_routes(routes_swapped, |routes| {
             let found = find_route_for_redirect_path("/", Some("demo.proxyauth.app"), routes)
                 .expect("a route matching / must exist");
@@ -279,13 +279,13 @@ mod tests {
                 "/app",
                 "/app/",
                 "/app/sub",
-                "/app/../app",       // dot segments normalise back to /app
+                "/app/../app", // dot segments normalise back to /app
                 "/app/./sub",
-                "//app",             // redundant leading slashes
+                "//app", // redundant leading slashes
                 "///app///sub",
-                "/app%2Fsub",        // percent-encoded slash
+                "/app%2Fsub", // percent-encoded slash
                 "/app%2f..%2fapp",
-                "/app\\sub",         // backslash separator
+                "/app\\sub", // backslash separator
                 "/./app",
             ] {
                 assert_eq!(
@@ -334,8 +334,8 @@ mod tests {
 
 #[cfg(test)]
 mod cookie_header_tests {
-    use proxyauth::network::proxy::{joined_cookie_header, request_cookie};
     use proxyauth::hyper_web::test::TestRequest;
+    use proxyauth::network::proxy::{joined_cookie_header, request_cookie};
 
     /// Navigateur en HTTP/2 : une ligne `Cookie` par cookie, et un cookie de
     /// consentement (régie publicitaire) envoyé avant `session_token`.

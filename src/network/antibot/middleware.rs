@@ -1,9 +1,12 @@
-use super::*;
+use super::challenge::{
+    GPU_PREFIX, JS_PREFIX, effective_gpu_class, gpu_done, gpu_penalty, gpu_start,
+    register_pending_full, serve_script, take_solution,
+};
 use super::config::OnSoftware;
 use super::detector::ClientInfo;
-use super::rule::{Rule, Registry, registry, now_ms, ct_eq, safe_redirect, query_param};
-use super::challenge::{JS_PREFIX, GPU_PREFIX, register_pending_full, serve_script, gpu_start, gpu_done, effective_gpu_class, gpu_penalty, take_solution};
 use super::pages::SCRIPT_HTML;
+use super::rule::{Registry, Rule, ct_eq, now_ms, query_param, registry, safe_redirect};
+use super::*;
 
 pub struct AntiBot {
     pub state: web::Data<AppState>,

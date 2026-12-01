@@ -1,21 +1,16 @@
+use super::client::guess_content_type;
+use super::routes::{ALWAYS_TRUSTED, joined_cookie_header, to_actix_status};
 use crate::config::config::CheckReturnType;
 use crate::config::config::RouteRule;
-use crate::hyper_web::{
-    HttpRequest, HttpResponse, HttpResponseBuilder,
-    web,
-};
-use super::routes::{ALWAYS_TRUSTED, to_actix_status, joined_cookie_header};
-use super::client::guess_content_type;
-use crate::network::shared_client::{
-    BoxBody, ClientOptions, get_or_build_client,
-};
+use crate::hyper_web::{HttpRequest, HttpResponse, HttpResponseBuilder, web};
+use crate::network::ipnet::IpNet;
+use crate::network::shared_client::{BoxBody, ClientOptions, get_or_build_client};
 use crate::{AppConfig, AppState};
 use futures_util::StreamExt;
 use http_body_util::{BodyExt, BodyStream, Empty, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::http::request::Builder;
 use hyper::{Method, Request, Uri};
-use crate::network::ipnet::IpNet;
 use std::convert::Infallible;
 use std::net::IpAddr;
 use std::path::Path;
@@ -579,4 +574,3 @@ pub fn json_value_as_flat_string(v: &serde_json::Value) -> Option<String> {
         _ => None,
     }
 }
-
