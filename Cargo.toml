@@ -7,12 +7,10 @@ repository = "https://git.proxyauth.app/ProxyAuth/ProxyAuth"
 readme = "README.md"
 license = "Apache-2.0"
 description = "Universal Proxy Authentication"
-build = "src/build/build.rs"
 keywords = ["auth", "proxy", "security", "token", "network"]
 categories = ["network-programming", "authentication", "api-bindings", "security"]
 documentation = "https://proxyauth.app"
 rust-version = "1.92"
-
 include = [
     "src/**",
     "Cargo.toml",
@@ -20,6 +18,7 @@ include = [
     "README.md",
     "LICENSE"
 ]
+build = "src/build/build.rs"
 
 [build]
 rustflags = ["-C", "target-cpu=native"]

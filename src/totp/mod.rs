@@ -10,13 +10,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Algorithme de hachage pour TOTP
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Algorithm {
+    #[allow(dead_code)]
     SHA1,
+    #[allow(dead_code)]
     SHA256,
     SHA512,
 }
 
 impl Algorithm {
     /// Nom de l'algorithme (pour les URI OTPAUTH)
+    #[allow(dead_code)]
     pub fn name(&self) -> &'static str {
         match self {
             Algorithm::SHA1 => "SHA1",
@@ -30,6 +33,7 @@ impl Algorithm {
 pub struct TOTP {
     algorithm: Algorithm,
     digits: u32,
+    #[allow(dead_code)]
     skew: u32,
     period: u64,
     secret: Vec<u8>,
@@ -113,6 +117,7 @@ impl TOTP {
     }
     
     /// Vérifie un code TOTP avec tolérance de dérive
+    #[allow(dead_code)]
     pub fn verify(&self, code: &str, now: SystemTime) -> bool {
         let now_secs = now
             .duration_since(UNIX_EPOCH)
@@ -144,6 +149,7 @@ impl TOTP {
 }
 
 /// Comparaison constante pour la sécurité
+#[allow(dead_code)]
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;

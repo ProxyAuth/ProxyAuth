@@ -2,7 +2,7 @@
 //! 
 //! Supporte IPv4 et IPv6, permet de vérifier si une IP est dans un réseau CIDR.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
 use std::str::FromStr;
 
 /// Représente un réseau IP avec un préfixe de longueur (CIDR)
@@ -28,11 +28,13 @@ impl IpNet {
     }
     
     /// Retourne l'adresse IP du réseau
+    #[allow(dead_code)]
     pub fn ip(&self) -> IpAddr {
         self.ip
     }
     
     /// Retourne la longueur du préfixe
+    #[allow(dead_code)]
     pub fn prefix_len(&self) -> u8 {
         self.prefix_len
     }
@@ -83,6 +85,7 @@ impl IpNet {
     }
     
     /// Convertit en notation CIDR
+    #[allow(dead_code)]
     pub fn to_string_cidr(&self) -> String {
         format!("{}/{}", self.ip, self.prefix_len)
     }
