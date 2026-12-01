@@ -54,7 +54,6 @@ rand = { version = "0.10", features = ["chacha"] }
 getrandom = "0.3"
 
 chacha20poly1305 = "0.11" # stable version 0.10.1
-quanta = "0.12.5"
 argon2 = "0.6"
 nix = "0.26"
 thiserror = "2.0"
@@ -88,7 +87,7 @@ blake3 = ">=1.8.7"
 zerocrypt = { version = "0.1.9", features = ["cache", "thread-share-vault"] }
 anyhow = "1.0"
 
-sequoia-openpgp = { version = "2.1", default-features = false, features = ["crypto-openssl"] }
+sequoia-openpgp = { version = "2.5", default-features = false, features = ["crypto-openssl"] }
 
 
 serde_urlencoded = "0.7"
@@ -103,14 +102,13 @@ brotli = "3.3"
 
 quick_cache = "0.7"
 regex = "1"
-serial_test = "3" # it's for coverage code
 notify = "6"
 arc-swap = "1.8.0"
 diesel = { version = "2.3", features = ["postgres", "mysql", "chrono"] }
 http = "1"
 hmac = "0.13"
 cookie = { version = "0.18", features = ["percent-encode"] }
-lettre = { version = "0.11.22", default-features = false, features = [ "tokio1-rustls", "builder", "smtp-transport", "ring", "webpki-roots" ] }
+lettre = { version = "0.11.23", default-features = false, features = [ "tokio1-rustls", "builder", "smtp-transport", "ring", "webpki-roots" ] }
 rpassword = "7.3"
 tokio-tungstenite = { version = "0.30", features = ["connect", "rustls-tls-webpki-roots"] }
 instant-acme = "0.8"
@@ -126,17 +124,8 @@ rand_core = "0.10.1"
 [dependencies.rustls-webpki]
 version = ">=0.103.16, <0.104.0-alpha.1"
 
-[dependencies.webpki-root-certs]
-version = ">=1.0.10"
-
-[dependencies.quinn-proto]
-version = ">=0.11.18"
-
 [dependencies.h2]
 version = ">=0.4.16, <0.5.0"
-
-[dependencies.openssl]
-version = ">=0.10.80"
 
 [dependencies.cmov]
 version = ">=0.5.4"
@@ -156,6 +145,7 @@ blake3 = "1"
 
 [dev-dependencies]
 serial_test = "3"
+openssl = { version = ">=0.10.80" }
 tokio = { version = "1", features = ["macros", "rt", "time", "test-util"] }
 serde_json = "1"
 ctor = "0.2"
