@@ -1,4 +1,4 @@
-use ipnet::IpNet;
+use crate::ipnet::IpNet;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

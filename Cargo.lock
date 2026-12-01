@@ -2616,7 +2616,6 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "instant-acme",
- "ipnet",
  "itoa",
  "jsonwebtoken",
  "lettre",

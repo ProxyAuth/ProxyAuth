@@ -20,6 +20,7 @@ mod config;
 mod databases;
 mod encoders;
 mod crypto;
+mod ipnet;
 mod sync;
 #[allow(dead_code, unused_imports)]
 mod hyper_web;
@@ -840,14 +841,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // on the specific piece it actually needs.
     crate::acme::spawn_periodic_scan(Arc::new(routes.routes.clone()), config.acme.clone());
 
-    let ip_blocklist: Arc<arc_swap::ArcSwap<Vec<ipnet::IpNet>>> =
+    let ip_blocklist: Arc<arc_swap::ArcSwap<Vec<crate::ipnet::IpNet>>> =
         Arc::new(arc_swap::ArcSwap::from_pointee(Vec::new()));
     // Deux parts, fusionnées dans `ip_blocklist` : les sources
     // `ip_blocklists`, et (`antibots_auto`) les fichiers `ban.export` de
     // l'anti-bot, relus toutes les 15 s.
-    let bl_sources: Arc<arc_swap::ArcSwap<Vec<ipnet::IpNet>>> =
+    let bl_sources: Arc<arc_swap::ArcSwap<Vec<crate::ipnet::IpNet>>> =
         Arc::new(arc_swap::ArcSwap::from_pointee(Vec::new()));
-    let bl_antibot: Arc<arc_swap::ArcSwap<Vec<ipnet::IpNet>>> =
+    let bl_antibot: Arc<arc_swap::ArcSwap<Vec<crate::ipnet::IpNet>>> =
         Arc::new(arc_swap::ArcSwap::from_pointee(Vec::new()));
     let merge_blocklists = {
         let (a, b, out) = (
@@ -856,7 +857,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Arc::clone(&ip_blocklist),
         );
         move || {
-            let mut all: Vec<ipnet::IpNet> =
+            let mut all: Vec<crate::ipnet::IpNet> =
                 a.load().iter().chain(b.load().iter()).copied().collect();
             all.sort();
             all.dedup();
@@ -888,10 +889,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     .map(str::trim)
                                     .filter(|l| !l.is_empty() && !l.starts_with('#'))
                                     .filter_map(|l| {
-                                        l.parse::<ipnet::IpNet>().ok().or_else(|| {
+                                        l.parse::<crate::ipnet::IpNet>().ok().or_else(|| {
                                             l.parse::<std::net::IpAddr>()
                                                 .ok()
-                                                .map(ipnet::IpNet::from)
+                                                .map(crate::ipnet::IpNet::from)
                                         })
                                     }),
                             );
@@ -942,7 +943,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    let redirect_protect_url_ips: Arc<DashMap<String, (Vec<ipnet::IpNet>, Vec<ipnet::IpNet>)>> =
+    let redirect_protect_url_ips: Arc<DashMap<String, (Vec<crate::ipnet::IpNet>, Vec<crate::ipnet::IpNet>)>> =
         Arc::new(DashMap::new());
     let any_redirect_protect_urls = routes.routes.iter().any(|r| {
         r.redirect_protect

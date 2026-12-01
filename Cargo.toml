@@ -92,7 +92,6 @@ anyhow = "1.0"
 sequoia-openpgp = { version = "2.1", default-features = false, features = ["crypto-openssl"] }
 
 
-ipnet = "2"
 serde_urlencoded = "0.7"
 ahash = "0.8"
 itoa = "1.0"

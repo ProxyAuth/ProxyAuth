@@ -8,7 +8,7 @@ use crate::network::canonical_url::canonicalize_path_for_match;
 use crate::{AppConfig, AppState};
 
 use hyper::Uri;
-use ipnet::IpNet;
+use crate::ipnet::IpNet;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use std::net::IpAddr;

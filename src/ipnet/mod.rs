@@ -1,0 +1,187 @@
+//! Implémentation interne de CIDR/IPNet pour remplacer la crate `ipnet`
+//! 
+//! Supporte IPv4 et IPv6, permet de vérifier si une IP est dans un réseau CIDR.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::str::FromStr;
+
+/// Représente un réseau IP avec un préfixe de longueur (CIDR)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct IpNet {
+    ip: IpAddr,
+    prefix_len: u8,
+}
+
+impl IpNet {
+    /// Crée un IpNet à partir d'une IP et d'une longueur de préfixe
+    pub fn new(ip: IpAddr, prefix_len: u8) -> Result<Self, String> {
+        let max_prefix = match ip {
+            IpAddr::V4(_) => 32,
+            IpAddr::V6(_) => 128,
+        };
+        
+        if prefix_len > max_prefix {
+            return Err(format!("Prefix length {} is too large for IP address: {}", prefix_len, ip));
+        }
+        
+        Ok(Self { ip, prefix_len })
+    }
+    
+    /// Retourne l'adresse IP du réseau
+    pub fn ip(&self) -> IpAddr {
+        self.ip
+    }
+    
+    /// Retourne la longueur du préfixe
+    pub fn prefix_len(&self) -> u8 {
+        self.prefix_len
+    }
+    
+    /// Vérifie si une IP est dans le réseau
+    pub fn contains(&self, ip: &IpAddr) -> bool {
+        match (self.ip, *ip) {
+            (IpAddr::V4(net), IpAddr::V4(ip)) => {
+                let net_u32 = u32::from(net);
+                let ip_u32 = u32::from(ip);
+                self.contains_v4(net_u32, ip_u32)
+            }
+            (IpAddr::V6(net), IpAddr::V6(ip)) => {
+                let net_u128 = u128::from(net);
+                let ip_u128 = u128::from(ip);
+                self.contains_v6(net_u128, ip_u128)
+            }
+            _ => false, // IPv4 et IPv6 ne peuvent pas être comparés
+        }
+    }
+    
+    fn contains_v4(&self, net: u32, ip: u32) -> bool {
+        if self.prefix_len == 0 {
+            return true;
+        }
+        
+        let mask = if self.prefix_len == 32 {
+            u32::MAX
+        } else {
+            u32::MAX << (32 - self.prefix_len)
+        };
+        
+        (net & mask) == (ip & mask)
+    }
+    
+    fn contains_v6(&self, net: u128, ip: u128) -> bool {
+        if self.prefix_len == 0 {
+            return true;
+        }
+        
+        let mask = if self.prefix_len == 128 {
+            u128::MAX
+        } else {
+            u128::MAX << (128 - self.prefix_len)
+        };
+        
+        (net & mask) == (ip & mask)
+    }
+    
+    /// Convertit en notation CIDR
+    pub fn to_string_cidr(&self) -> String {
+        format!("{}/{}", self.ip, self.prefix_len)
+    }
+}
+
+impl FromStr for IpNet {
+    type Err = String;
+    
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.trim();
+        let mut parts = s.splitn(2, '/');
+        let ip_str = parts.next().ok_or_else(|| "Missing IP address".to_string())?;
+        let prefix_str = parts.next().unwrap_or(match ip_str.contains(':') {
+            true => "128",   // IPv6 par défaut
+            false => "32",   // IPv4 par défaut
+        });
+        
+        let ip = ip_str.parse::<IpAddr>().map_err(|e| format!("Invalid IP address: {}", e))?;
+        let prefix_len = prefix_str.parse::<u8>().map_err(|e| format!("Invalid prefix length: {}", e))?;
+        
+        Self::new(ip, prefix_len)
+    }
+}
+
+impl std::fmt::Display for IpNet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.ip, self.prefix_len)
+    }
+}
+
+impl From<IpAddr> for IpNet {
+    fn from(ip: IpAddr) -> Self {
+        let prefix_len = match ip {
+            IpAddr::V4(_) => 32,
+            IpAddr::V6(_) => 128,
+        };
+        Self::new(ip, prefix_len).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    
+    #[test]
+    fn test_ipv4_cidr_parsing() {
+        let net: IpNet = "192.168.1.0/24".parse().unwrap();
+        assert_eq!(net.ip(), "192.168.1.0".parse::<IpAddr>().unwrap());
+        assert_eq!(net.prefix_len(), 24);
+    }
+    
+    #[test]
+    fn test_ipv6_cidr_parsing() {
+        let net: IpNet = "2001:db8::/32".parse().unwrap();
+        assert_eq!(net.ip(), "2001:db8::".parse::<IpAddr>().unwrap());
+        assert_eq!(net.prefix_len(), 32);
+    }
+    
+    #[test]
+    fn test_ipv4_contains() {
+        let net: IpNet = "192.168.1.0/24".parse().unwrap();
+        assert!(net.contains(&"192.168.1.1".parse::<IpAddr>().unwrap()));
+        assert!(net.contains(&"192.168.1.255".parse::<IpAddr>().unwrap()));
+        assert!(!net.contains(&"192.168.2.1".parse::<IpAddr>().unwrap()));
+    }
+    
+    #[test]
+    fn test_ipv6_contains() {
+        let net: IpNet = "2001:db8::/32".parse().unwrap();
+        assert!(net.contains(&"2001:db8::1".parse::<IpAddr>().unwrap()));
+        assert!(net.contains(&"2001:db8:ffff::".parse::<IpAddr>().unwrap()));
+        assert!(!net.contains(&"2001:db9::1".parse::<IpAddr>().unwrap()));
+    }
+    
+    #[test]
+    fn test_single_host() {
+        let net: IpNet = "192.168.1.1/32".parse().unwrap();
+        assert!(net.contains(&"192.168.1.1".parse::<IpAddr>().unwrap()));
+        assert!(!net.contains(&"192.168.1.2".parse::<IpAddr>().unwrap()));
+    }
+    
+    #[test]
+    fn test_any_network() {
+        let net: IpNet = "0.0.0.0/0".parse().unwrap();
+        assert!(net.contains(&"192.168.1.1".parse::<IpAddr>().unwrap()));
+        assert!(net.contains(&"10.0.0.1".parse::<IpAddr>().unwrap()));
+        assert!(net.contains(&"8.8.8.8".parse::<IpAddr>().unwrap()));
+    }
+    
+    #[test]
+    fn test_invalid_cidr() {
+        assert!("192.168.1.0/33".parse::<IpNet>().is_err());
+        assert!("invalid/24".parse::<IpNet>().is_err());
+        assert!("/24".parse::<IpNet>().is_err());
+    }
+    
+    #[test]
+    fn test_display() {
+        let net: IpNet = "192.168.1.0/24".parse().unwrap();
+        assert_eq!(net.to_string(), "192.168.1.0/24");
+    }
+}
