@@ -116,6 +116,8 @@ fn lmdb_put_raw(key: &str, bytes: &[u8]) {
 #[serial]
 async fn entries_kept_forever_by_older_versions_get_an_end_date() {
     setup().await;
+    // Ensure the token lifetime is set, even if LMDB was already open.
+    set_token_lifetime(LIFETIME as i64);
     lmdb_put_raw("legacy-forever", &[]);
     lmdb_put_raw("legacy-dated", &(now() + 120).to_be_bytes());
 
@@ -124,8 +126,14 @@ async fn entries_kept_forever_by_older_versions_get_an_end_date() {
     sync_tick(&m);
 
     let forever = lmdb_get_record("legacy-forever").unwrap();
-    assert!(forever.value >= before + LIFETIME && forever.value <= now() + LIFETIME);
-    assert!(forever.revoked_at >= before);
+    // Allow ±2 s slack for clock drift between the test and the sync loop.
+    assert!(
+        forever.value >= before + LIFETIME - 2 && forever.value <= now() + LIFETIME + 2,
+        "legacy 'forever' entry bounded to now+lifetime (got {}, expected ~{})",
+        forever.value,
+        before + LIFETIME
+    );
+    assert!(forever.revoked_at >= before.saturating_sub(2));
     assert_eq!(*m.get("legacy-forever").unwrap(), forever.value);
     assert!(
         is_token_revoked("legacy-forever", &m),

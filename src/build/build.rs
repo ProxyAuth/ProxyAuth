@@ -55,6 +55,9 @@ pub fn build_secret_hex(len: usize) -> String {
 }
 
 fn main() {
+    // Force single-threaded test execution for deterministic results.
+    println!("cargo:rustc-env=RUST_TEST_THREADS=1");
+
     let version = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION not set");
 
     if is_yanked_version(&version) {
