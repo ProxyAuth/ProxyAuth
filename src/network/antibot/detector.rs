@@ -398,7 +398,7 @@ impl Detector {
         info: &ClientInfo,
     ) {
         if let Some(tx) = &self.log {
-            let ts = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            let ts = jiff::Timestamp::now().to_string();
             let line = csv_line(&[
                 &ts,
                 host,

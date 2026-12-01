@@ -23,7 +23,7 @@ use crate::network::stats::{RequestStats, spawn_stats_ticker};
 use crate::revoke::db::{load_revoked_tokens, start_revoked_token_ttl};
 use crate::smtp::smtp::SmtpClient;
 use crate::smtp::template::ensure_reset_template_exists;
-use chrono::Local;
+
 use config::config::{AppConfig, AppState, RouteConfig, load_config};
 use config::def_config;
 use dashmap::DashMap;

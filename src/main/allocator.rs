@@ -10,7 +10,7 @@
 // distributed under the License is distributed on an "AS IS" BASIS,
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-use chrono::Local;
+use jiff::tz::TimeZone;
 use tracing::info;
 use tracing_subscriber::fmt::time::FormatTime;
 
@@ -34,7 +34,8 @@ struct LocalTime;
 
 impl FormatTime for LocalTime {
     fn format_time(&self, w: &mut tracing_subscriber::fmt::format::Writer<'_>) -> std::fmt::Result {
-        write!(w, "{}", Local::now().format("%Y-%m-%d %H:%M:%S %:z"))
+        let zdt = jiff::Timestamp::now().to_zoned_datetime(TimeZone::system());
+        write!(w, "{}", zdt.strftime("%Y-%m-%d %H:%M:%S %:z"))
     }
 }
 

@@ -1,7 +1,5 @@
-use chrono::DateTime;
-use chrono::TimeZone;
-use chrono::{Duration, Utc};
 use dashmap::DashMap;
+use jiff::{SignedDuration, Timestamp};
 use rustc_hash::FxHasher;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -21,8 +19,8 @@ pub struct CounterToken {
 pub struct TokenUsage {
     pub token_id: String,
     pub count: AtomicU64,
-    pub delivery_at: DateTime<Utc>,
-    pub expire_at: DateTime<Utc>,
+    pub delivery_at: Timestamp,
+    pub expire_at: Timestamp,
 }
 
 #[derive(Debug, Serialize)]
@@ -54,13 +52,9 @@ impl CounterToken {
     //     }
     pub fn record_and_get(&self, user: &str, token_id: &str, expire_at: &str) -> u64 {
         let key = self.make_key(user, token_id);
-        let now = Utc::now();
-        let parsed_expire = expire_at.parse::<i64>().expect("Invalid expire_at format");
-        let expire_timestamp = now + Duration::seconds(parsed_expire);
-        let expire_at_datetime: DateTime<Utc> = Utc
-            .timestamp_opt(expire_timestamp.timestamp(), 0)
-            .single()
-            .expect("timestamp is out of range");
+        let now = Timestamp::now();
+        let parsed_expire: i64 = expire_at.parse().expect("Invalid expire_at format");
+        let expire_at_ts = now + SignedDuration::new(parsed_expire, 0);
         let usage = self
             .counts
             .entry(key.clone())
@@ -68,7 +62,7 @@ impl CounterToken {
                 token_id: token_id.to_string(),
                 count: AtomicU64::new(0),
                 delivery_at: now,
-                expire_at: expire_at_datetime,
+                expire_at: expire_at_ts,
             });
         usage.count.fetch_add(1, Ordering::Relaxed) + 1
     }
@@ -109,7 +103,7 @@ impl CounterToken {
 
     /// Number of tokens/sessions that are still valid (not expired).
     pub fn count_active_sessions(&self) -> usize {
-        let now = Utc::now();
+        let now = Timestamp::now();
         self.counts
             .iter()
             .filter(|entry| entry.value().expire_at > now)
@@ -119,7 +113,7 @@ impl CounterToken {
     /// Detail of active (non-expired) sessions, grouped by user.
     /// Same logic as `get_all_tokens_json`, but filtered to valid tokens only.
     pub fn get_active_sessions_json(&self) -> Vec<AllTokenUsage> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut grouped: HashMap<String, Vec<TokenUsage>, BuildHasherDefault<FxHasher>> =
             HashMap::with_hasher(BuildHasherDefault::<FxHasher>::default());
         grouped.reserve(self.counts.len() / 2);
@@ -154,7 +148,7 @@ impl CounterToken {
     /// Cleans up both `counts` and `key_cache` to keep memory usage bounded.
     /// Returns the number of expired token entries removed.
     pub fn purge_expired(&self) -> usize {
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         let before = self.counts.len();
         self.counts.retain(|_, usage| usage.expire_at > now);

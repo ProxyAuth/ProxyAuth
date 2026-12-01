@@ -211,7 +211,7 @@ vhosts:
 
     fn session(user_index: usize, username: &str, token_id: &str) -> String {
         config();
-        let expires = (chrono::Utc::now().timestamp() + 600).to_string();
+        let expires = (jiff::Timestamp::now().as_second() + 600).to_string();
         issue_token(username, user_index, &expires, token_id).expect("issue a session token")
     }
 

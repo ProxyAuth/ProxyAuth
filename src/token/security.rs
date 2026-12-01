@@ -10,8 +10,7 @@ use crate::hyper_web::web;
 use crate::network::canonical_url::canonicalize_path_for_match;
 use crate::revoke::load::is_token_revoked;
 use crate::token::vault::vault;
-use chrono::{DateTime, TimeZone, Utc};
-use chrono_tz::Tz;
+use jiff::Timestamp;
 use regex::Regex;
 use serde_json::Value as JsonValue;
 use std::collections::HashMap;
@@ -52,10 +51,12 @@ pub fn get_build_epochdate() -> i64 {
 /// The vault folds the raw epoch in, not this; only the integration
 /// tests call this one, and a library build cannot see those call sites.
 #[allow(dead_code)]
-pub fn get_build_datetime() -> chrono::DateTime<chrono::Utc> {
-    let seconds = get_build_epochdate();
-    let naive = Utc.timestamp_opt(seconds, 0).unwrap();
-    naive
+pub fn get_build_datetime() -> Timestamp {
+    // The build epoch is a random value (0..999_999_999_999) used as a
+    // secret seed, not a real timestamp. Clamp to jiff's valid range so
+    // this helper stays usable in tests.
+    let epoch = get_build_epochdate().clamp(0, 253_402_207_200);
+    Timestamp::from_second(epoch).expect("clamped epoch is in range")
 }
 
 pub fn get_build_hk() -> String {
@@ -87,33 +88,37 @@ pub fn check_date_token(
     ip: &str,
     timezone: &str,
 ) -> Result<u64, ()> {
-    let tz: Tz = timezone.parse().map_err(|_| {
+    // Validate that the timezone string is a real IANA name (cheap check,
+    // keeps misconfigured deployments honest). The comparison itself is
+    // done in UTC instants, so no conversion is needed.
+    jiff::tz::TimeZone::get(timezone).map_err(|_| {
         warn!("[{}] invalid timezone '{}'", ip, timezone);
         ()
     })?;
 
-    let expire_time = time_str
-        .parse::<DateTime<Utc>>()
+    let expire_time: Timestamp = time_str
+        .parse::<i64>()
+        .map(|ts| Timestamp::from_second(ts).expect("invalid ts"))
         .or_else(|_| {
+            // Try RFC 3339 (ISO 8601) — jiff's Display/FromStr on Timestamp is RFC 3339
             time_str
-                .parse::<i64>()
-                .map(|ts| Utc.timestamp_opt(ts, 0).single().unwrap())
+                .parse::<Timestamp>()
+                // Try RFC 2822 (email date)
+                .or_else(|_| jiff::fmt::rfc2822::parse(time_str).map(|zdt| zdt.timestamp()))
+                .map_err(|_| format!("parse error"))
         })
         .map_err(|_| {
             warn!("[{}] failed to parse expiration time: {}", ip, time_str);
             ()
         })?;
 
-    let expire_local = expire_time.with_timezone(&tz);
-    let now_local = Utc::now().with_timezone(&tz);
-
-    if now_local.timestamp() >= expire_local.timestamp() {
+    if Timestamp::now() >= expire_time {
         warn!("[{}] token is expired for user {}", ip, username);
         return Err(());
     }
 
-    let diff = expire_local.timestamp() - now_local.timestamp();
-    diff.try_into().map_err(|_| ())
+    let diff = (expire_time - Timestamp::now()).as_secs_f64() as u64;
+    Ok(diff)
 }
 
 /// Mints a sealed session token.

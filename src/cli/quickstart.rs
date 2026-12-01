@@ -243,7 +243,8 @@ fn yaml_str(value: &str) -> String {
 // ───────────────────────────── file handling ────────────────────────────
 
 fn timestamp() -> String {
-    chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
+    let zdt = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system());
+    zdt.strftime("%Y%m%d-%H%M%S").to_string()
 }
 
 /// Copies a file next to itself before it is modified. Every write in

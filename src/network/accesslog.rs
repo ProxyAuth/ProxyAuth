@@ -985,14 +985,15 @@ fn push_local_time(line: &mut String) {
     thread_local! {
         static CACHE: std::cell::RefCell<(i64, String)> = const { std::cell::RefCell::new((i64::MIN, String::new())) };
     }
-    let now = chrono::Local::now();
-    let sec = now.timestamp();
+    let now = jiff::Timestamp::now();
+    let sec = now.as_second();
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if c.0 != sec {
             c.1.clear();
             use std::fmt::Write as _;
-            let _ = write!(c.1, "{}", now.format("%Y-%m-%d %H:%M:%S"));
+            let zdt = now.to_zoned_datetime(jiff::tz::TimeZone::system());
+            let _ = write!(c.1, "{}", zdt.strftime("%Y-%m-%d %H:%M:%S"));
             c.0 = sec;
         }
         line.push_str(&c.1);

@@ -3,8 +3,7 @@ use crate::hyper_web::{
     HttpRequest, HttpResponse, HttpResponseBuilder, Responder, http::header, web,
 };
 use crate::network::stats::build_stats_response;
-use chrono::Utc;
-use chrono_tz::Tz;
+use jiff::{Timestamp, tz::TimeZone};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
 
@@ -59,18 +58,18 @@ pub(crate) fn is_valid_admin_token(req: &HttpRequest, data: &web::Data<AppState>
 
 /// Formats a UTC timestamp into the configured timezone as a human-readable string.
 /// Falls back to UTC if the configured timezone string is invalid.
-fn format_in_configured_tz(dt: chrono::DateTime<Utc>, tz_str: &str) -> String {
-    match tz_str.parse::<Tz>() {
+fn format_in_configured_tz(dt: Timestamp, tz_str: &str) -> String {
+    match TimeZone::get(tz_str) {
         Ok(tz) => {
-            let local = dt.with_timezone(&tz);
-            local.format("%Y-%m-%d %H:%M:%S").to_string()
+            let local = dt.to_zoned_datetime(tz);
+            local.strftime("%Y-%m-%d %H:%M:%S").to_string()
         }
         Err(_) => {
             warn!(
                 "Invalid timezone '{}' in config, falling back to UTC",
                 tz_str
             );
-            dt.format("%Y-%m-%d %H:%M:%S UTC").to_string()
+            dt.strftime("%Y-%m-%d %H:%M:%S UTC").to_string()
         }
     }
 }

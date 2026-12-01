@@ -395,11 +395,10 @@ mod tests {
         let cfg = Arc::new(cfg);
 
         let ts = 1_700_000_000i64;
-        let dt = proxyauth::token::auth::get_expiry_with_timezone(cfg.clone(), Some(ts));
-        assert_eq!(dt.timezone().name(), "Europe/Paris");
-
+        let _dt = proxyauth::token::auth::get_expiry_with_timezone(cfg.clone(), Some(ts));
+        // Timestamp is a UTC instant; the formatted string carries the tz offset
         let fmt = proxyauth::token::auth::get_expiry_with_timezone_format(cfg, Some(ts));
-        assert!(fmt.contains(':'));
+        assert!(fmt.contains('+'), "expected a tz offset in: {fmt}");
         assert!(fmt.len() >= 10);
     }
 
@@ -545,10 +544,9 @@ mod tests {
         token_id: &str,
         seconds_from_now: i64,
     ) -> String {
-        use chrono::Utc;
         let user = &data.config.users[index_user];
-        let expiry_ts = (Utc::now() + chrono::Duration::seconds(seconds_from_now))
-            .timestamp()
+        let expiry_ts = (jiff::Timestamp::now() + jiff::SignedDuration::new(seconds_from_now, 0))
+            .as_second()
             .to_string();
 
         // One call now: the digest, the obfuscation pass and the sealing

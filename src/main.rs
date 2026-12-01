@@ -51,11 +51,11 @@ use crate::network::stats::{RequestStats, spawn_stats_ticker};
 use crate::revoke::db::{load_revoked_tokens, start_revoked_token_ttl};
 use crate::smtp::smtp::SmtpClient;
 use crate::smtp::template::ensure_reset_template_exists;
-use chrono::Local;
 use config::config::{AppConfig, AppState, RouteConfig, load_config};
 use config::def_config;
 use dashmap::DashMap;
 use futures_util::future::join_all;
+use jiff::tz::TimeZone;
 use logs::{ChannelLogWriter, get_logs, log_collector};
 use network::proxy::global_proxy;
 use network::ratelimit::{RateLimiters, VhostRateLimit};
@@ -105,7 +105,8 @@ struct LocalTime;
 
 impl FormatTime for LocalTime {
     fn format_time(&self, w: &mut tracing_subscriber::fmt::format::Writer<'_>) -> std::fmt::Result {
-        write!(w, "{}", Local::now().format("%Y-%m-%d %H:%M:%S %:z"))
+        let zdt = jiff::Timestamp::now().to_zoned_datetime(TimeZone::system());
+        write!(w, "{}", zdt.strftime("%Y-%m-%d %H:%M:%S %:z"))
     }
 }
 

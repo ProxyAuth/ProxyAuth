@@ -47,8 +47,8 @@ serde_json = { version = "1.0.140", features = ["preserve_order"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 tracing-loki = { version = "0.2.6", default-features = false, features = ["rustls", "compat-0-2-1"] }
-chrono = { version = "0.4", features = ["serde"] }
-chrono-tz = "0.10.3"
+jiff = { version = "1.0", features = ["serde"] }
+
 tokio = { version = "1", features = ["full"] }
 rand = { version = "0.10", features = ["chacha"] }
 getrandom = "0.3"
@@ -104,7 +104,7 @@ quick_cache = "0.7"
 regex = "1"
 notify = "6"
 arc-swap = "1.8.0"
-diesel = { version = "2.3", features = ["postgres", "mysql", "chrono"] }
+diesel = { version = "2.4", features = ["postgres", "mysql", "time"] }
 http = "1"
 hmac = "0.13"
 cookie = { version = "0.18", features = ["percent-encode"] }

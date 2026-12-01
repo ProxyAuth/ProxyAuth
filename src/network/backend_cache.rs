@@ -889,8 +889,8 @@ fn directives(headers: &HeaderMap) -> Directives {
 
 fn http_date(v: &HeaderValue) -> Option<SystemTime> {
     let s = v.to_str().ok()?;
-    let dt = chrono::DateTime::parse_from_rfc2822(s.trim()).ok()?;
-    let secs = u64::try_from(dt.timestamp()).ok()?;
+    let ts = jiff::fmt::rfc2822::parse(s.trim()).ok()?.timestamp();
+    let secs = u64::try_from(ts.as_second()).ok()?;
     Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
 }
 

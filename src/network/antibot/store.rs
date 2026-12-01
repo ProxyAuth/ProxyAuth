@@ -114,8 +114,9 @@ pub fn load_store(path: &str, detectors: &[Arc<Detector>]) -> (usize, usize) {
 // ───────────────────────────────────────────── export of bans (ip_blocklists format)
 
 pub fn iso(sec: u64) -> String {
-    chrono::DateTime::<chrono::Utc>::from_timestamp(sec as i64, 0)
-        .map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    jiff::Timestamp::from_second(sec as i64)
+        .ok()
+        .map(|ts| ts.to_string())
         .unwrap_or_default()
 }
 
