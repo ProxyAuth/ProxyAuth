@@ -32,7 +32,7 @@
 
 use crate::config::config::{AppConfig, IpBlocklistSource};
 use flate2::read::GzDecoder;
-use crate::ipnet::IpNet;
+use crate::network::ipnet::IpNet;
 use std::io::Read;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};

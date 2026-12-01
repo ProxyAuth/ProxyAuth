@@ -5,7 +5,7 @@ use super::detector::{Detector, csv_writer};
 pub struct Rule {
     pub cfg: AntiBotConfig,
     pub exclude: Vec<regex::Regex>,
-    pub nofiltered: Vec<crate::ipnet::IpNet>,
+    pub nofiltered: Vec<crate::network::ipnet::IpNet>,
     pub traffic: Arc<Traffic>,
     pub page: Arc<Page>,
     /// Fin de l'activation déclenchée par le seuil (secondes Unix).
@@ -448,8 +448,8 @@ pub fn init(routes: &[RouteRule], secret: &str) -> Result<Vec<String>, String> {
             .iter()
             .map(|e| {
                 let e = e.trim();
-                e.parse::<crate::ipnet::IpNet>()
-                    .or_else(|_| e.parse::<IpAddr>().map(crate::ipnet::IpNet::from))
+                e.parse::<crate::network::ipnet::IpNet>()
+                    .or_else(|_| e.parse::<IpAddr>().map(crate::network::ipnet::IpNet::from))
                     .map_err(|_| {
                         format!(
                             "{place}.ip_nofiltered: {e:?} is not an IP address or a CIDR network"

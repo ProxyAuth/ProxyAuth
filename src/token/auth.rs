@@ -22,7 +22,7 @@ use chrono_tz::Tz;
 use futures_util::FutureExt;
 use futures_util::future::{LocalBoxFuture, ready};
 
-use crate::ipnet::IpNet;
+use crate::network::ipnet::IpNet;
 use rand::seq::IndexedRandom;
 use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};

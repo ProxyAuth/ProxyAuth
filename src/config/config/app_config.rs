@@ -4,7 +4,7 @@ use crate::smtp::smtp::SmtpConfig;
 use crate::stats::tokencount::CounterToken;
 use arc_swap::ArcSwap;
 use dashmap::DashMap;
-use crate::ipnet::IpNet;
+use crate::network::ipnet::IpNet;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use serde_json::Value;
 use std::collections::HashMap;

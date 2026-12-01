@@ -15,8 +15,8 @@ pub struct Cap {
     pub limiter: Arc<Limiter>,
     pub page: Arc<CapPage>,
     pub rps: u32,
-    filtered: Vec<crate::ipnet::IpNet>,
-    nofiltered: Vec<crate::ipnet::IpNet>,
+    filtered: Vec<crate::network::ipnet::IpNet>,
+    nofiltered: Vec<crate::network::ipnet::IpNet>,
     exclude: Vec<regex::Regex>,
 }
 
@@ -41,10 +41,10 @@ impl Cap {
 
 /// Une adresse ou un réseau CIDR (`10.0.0.1`, `192.168.0.0/24`, `::1`,
 /// `fe80::/64`).
-pub fn parse_net(entry: &str) -> Result<crate::ipnet::IpNet, String> {
+pub fn parse_net(entry: &str) -> Result<crate::network::ipnet::IpNet, String> {
     let e = entry.trim();
-    e.parse::<crate::ipnet::IpNet>()
-        .or_else(|_| e.parse::<std::net::IpAddr>().map(crate::ipnet::IpNet::from))
+    e.parse::<crate::network::ipnet::IpNet>()
+        .or_else(|_| e.parse::<std::net::IpAddr>().map(crate::network::ipnet::IpNet::from))
         .map_err(|_| {
             format!(
                 "{entry:?} is not an IP address or a CIDR network (e.g. 192.168.0.0/24, fe80::/64)"
@@ -100,8 +100,8 @@ pub fn build_cap_with_limiter(
     limiter: Arc<Limiter>,
     page: Arc<CapPage>,
     rps: u32,
-    filtered: Vec<crate::ipnet::IpNet>,
-    nofiltered: Vec<crate::ipnet::IpNet>,
+    filtered: Vec<crate::network::ipnet::IpNet>,
+    nofiltered: Vec<crate::network::ipnet::IpNet>,
     exclude: Vec<regex::Regex>,
 ) -> Arc<Cap> {
     Arc::new(Cap {

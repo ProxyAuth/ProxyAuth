@@ -15,7 +15,7 @@ use http_body_util::{BodyExt, BodyStream, Empty, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::http::request::Builder;
 use hyper::{Method, Request, Uri};
-use crate::ipnet::IpNet;
+use crate::network::ipnet::IpNet;
 use std::convert::Infallible;
 use std::net::IpAddr;
 use std::path::Path;

@@ -326,7 +326,7 @@ impl RateLimiters {
                     all.push(limiter.clone());
                     let nets = |list: &[String],
                                 field: &str|
-                     -> Result<Vec<crate::ipnet::IpNet>, String> {
+                     -> Result<Vec<crate::network::ipnet::IpNet>, String> {
                         list.iter()
                             .map(|e| super::cap::parse_net(e).map_err(|err| format!("{place}.{field}: {err}")))
                             .collect()
