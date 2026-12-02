@@ -1,21 +1,19 @@
-//! Serveur HTTP/1.1 + HTTP/2 (clair ou TLS) basé sur hyper.
+//! HTTP/1.1 + HTTP/2 server (plain or TLS) based on hyper.
 //!
-//! Même modèle d'exécution qu'actix-web, pour que le code métier (et ses
-//! hypothèses) restent valables :
-//! * `workers(n)` threads, chacun avec son propre runtime tokio
-//!   mono-thread + `LocalSet` ; les futures des handlers n'ont donc pas
-//!   besoin d'être `Send` ;
-//! * l'application est construite une fois par worker via la closure
-//!   passée à [`HttpServer::new`] ;
-//! * chaque worker a son propre socket d'écoute par adresse
-//!   (`SO_REUSEPORT`) et le noyau répartit les connexions entre eux ; si
-//!   ce n'est pas possible, un thread d'acceptation unique distribue
-//!   chaque connexion au worker qui en a le moins en cours ;
-//! * SIGINT/SIGTERM déclenchent un arrêt rapide : plus d'`accept`, les
-//!   requêtes en cours ont au plus `shutdown_timeout` pour finir (2 s par
-//!   défaut, réglable dans config.json), puis les connexions restantes
-//!   (téléchargements, WebSocket…) sont coupées. Un second signal fait
-//!   sortir immédiatement.
+//! Same execution model as actix-web, so that business code (and its
+//! assumptions) remains valid:
+//! * `workers(n)` threads, each with its own single-threaded tokio runtime
+//!   + `LocalSet`; handler futures therefore do not need to be `Send`;
+//! * the application is built once per worker via the closure
+//!   passed to [`HttpServer::new`];
+//! * each worker has its own listening socket per address
+//!   (`SO_REUSEPORT`) and the kernel distributes connections among them; if
+//!   that is not possible, a single accept thread dispatches
+//!   each connection to the worker with the fewest in-flight;
+//! * SIGINT/SIGTERM trigger a fast shutdown: no more `accept`, in-flight
+//!   requests have at most `shutdown_timeout` to finish (2s by
+//!   default, configurable in config.json), then the remaining connections
+//!   (downloads, WebSocket…) are cut. A second signal exits immediately.
 
 use super::app::{App, AppService, ServiceRequest};
 use super::body::Body;
@@ -38,40 +36,40 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, error, info, warn};
 
-/// Futur d'upgrade côté client (WebSocket), posé dans les extensions de
-/// la `HttpRequest` quand la requête demande un `Upgrade` sur une
-/// connexion HTTP/1.1. Un handler le retire pour ouvrir un tunnel après
-/// avoir répondu `101 Switching Protocols`.
+/// Client-side upgrade future (WebSocket), placed in the extensions of
+/// the `HttpRequest` when the request asks for an `Upgrade` on an
+/// HTTP/1.1 connection. A handler removes it to open a tunnel after
+/// answering `101 Switching Protocols`.
 pub struct ClientUpgrade(pub hyper::upgrade::OnUpgrade);
 
-/// Valeur de `:protocol` d'un CONNECT étendu HTTP/2 (RFC 8441), par
-/// exemple `websocket`, posée dans les extensions de la `HttpRequest`.
+/// `:protocol` value of an extended CONNECT HTTP/2 (RFC 8441), for
+/// example `websocket`, placed in the extensions of the `HttpRequest`.
 pub struct ConnectProtocol(pub String);
 
-/// Délai d'arrêt par défaut : de quoi finir une requête courte, sans
-/// faire attendre un redémarrage derrière un téléchargement ou une
-/// WebSocket (actix attendait 30 s).
+/// Default shutdown delay: enough to finish a short request, without
+/// making a restart wait behind a download or a
+/// WebSocket (actix waited 30s).
 pub const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Délai maximal d'une poignée de main TLS, compté depuis la remise de
-/// la connexion au worker. actix utilisait 3 s ; lors d'un afflux de
-/// milliers de nouvelles connexions, les poignées de main (signature
-/// RSA/ECDSA, coûteuse en CPU) font la queue et dépassaient ce délai :
-/// le serveur coupait des connexions saines (« tls handshake eof » côté
-/// client). 10 s laisse le temps d'absorber le pic, tout en coupant
-/// les connexions qui ne parlent jamais.
+/// Maximum TLS handshake delay, counted from handing over the
+/// connection to the worker. actix used 3s; during a flood of
+/// thousands of new connections, handshakes (RSA/ECDSA signature,
+/// CPU-costly) queue up and exceeded this delay:
+/// the server was cutting healthy connections ("tls handshake eof" on the
+/// client). 10s gives time to absorb the peak, while cutting
+/// connections that never speak.
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
-// ─── Signal d'arrêt global ───────────────────────────────────────────
+// ─── Global shutdown signal ───────────────────────────────────────────
 
-/// Levé quand SIGINT ou SIGTERM est reçu (signal handler). Tous les
-/// serveurs du processus arrêtent alors leurs accepteurs et drainent
-/// leurs connexions en cours.
+/// Raised when SIGINT or SIGTERM is received (signal handler). All
+/// servers in the process then stop their acceptors and drain
+/// their in-flight connections.
 static SIGNAL_RECEIVED: AtomicBool = AtomicBool::new(false);
 static SIGNALS: std::sync::Once = std::sync::Once::new();
 
-/// Attend que le signal d'arrêt soit déclenché sur l'instance de
-/// serveur, ou qu'un signal SIGINT/SIGTERM soit reçu.
+/// Waits for the shutdown signal to be raised on the server
+/// instance, or for a SIGINT/SIGTERM signal to be received.
 async fn wait_shutdown(shutdown: &AtomicBool) {
     loop {
         if shutdown.load(Ordering::Acquire) || SIGNAL_RECEIVED.load(Ordering::SeqCst) {
