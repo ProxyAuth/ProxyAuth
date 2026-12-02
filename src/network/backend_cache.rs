@@ -1,9 +1,9 @@
-//! Cache des réponses du backend (`cache_backend`), par vhost ou par route.
+//! Backend response cache (`cache_backend`), per vhost or per route.
 //!
 //! ```yaml
 //! vhosts:
 //!   - vhost: ["app.example.com"]
-//!     cache_backend: true                # ou un bloc :
+//!     cache_backend: true                # or a block:
 //!     # cache_backend:
 //!     #   max_memory: "128MB"
 //!     #   max_object_size: "2MB"
@@ -13,70 +13,70 @@
 //!         target: "http://127.0.0.1:3000"
 //!       - prefix: "/api/live"
 //!         target: "http://127.0.0.1:3000"
-//!         cache_backend: false           # une route peut s'en retirer
+//!         cache_backend: false           # a route can opt out
 //! ```
 //!
-//! ProxyAuth se comporte comme un cache partagé au sens de la RFC 9111 :
-//! **c'est le backend qui décide**, par ses en-têtes.
+//! ProxyAuth behaves as a shared cache per RFC 9111:
+//! **the backend decides**, via its headers.
 //!
-//! Une réponse est gardée seulement si :
-//! * la requête est un `GET` (un `HEAD` est servi depuis l'entrée du
-//!   `GET`), sans `Range`, sans `Cache-Control: no-store` ;
-//! * le statut est cachable (200, 203, 204, 300, 301, 308, 404, 410) ;
-//! * la réponse n'a ni `no-store`, ni `private`, ni `Set-Cookie`, ni
-//!   `Vary: *` ;
-//! * le backend donne une durée (`s-maxage`, `max-age`, `Expires`), ou
-//!   `default_ttl` s'applique à une réponse sans aucun en-tête de cache,
-//!   ou elle porte un validateur (`ETag`, `Last-Modified`) avec `no-cache` ;
-//! * sa taille est ≤ `max_object_size` : annoncée (`Content-Length`), ou
-//!   constatée en lisant une réponse envoyée en flux, qui passe sans être
-//!   gardée dès qu'elle dépasse la limite.
+//! A response is kept only if:
+//! * the request is a `GET` (a `HEAD` is served from the `GET`
+//!   entry), no `Range`, no `Cache-Control: no-store`;
+//! * the status is cacheable (200, 203, 204, 300, 301, 308, 404, 410);
+//! * the response has no `no-store`, no `private`, no `Set-Cookie`, no
+//!   `Vary: *`;
+//! * the backend gives a duration (`s-maxage`, `max-age`, `Expires`), or
+//!   `default_ttl` applies to a response with no cache headers at all,
+//!   or it carries a validator (`ETag`, `Last-Modified`) with `no-cache`;
+//! * its size is ≤ `max_object_size`: announced (`Content-Length`), or
+//!   observed while reading a streamed response, which passes without being
+//!   kept as soon as it exceeds the limit.
 //!
-//! **Requêtes authentifiées** (`Authorization`, un cookie quelconque, ou
-//! un utilisateur ProxyAuth transmis au backend dans `X-User`) : la
-//! réponse peut être propre à la personne. Elle n'est stockée, et une
-//! entrée ne leur est servie, que si le backend l'a explicitement déclarée
-//! partageable (`Cache-Control: public` ou `s-maxage`). Un backend qui
-//! ignore tout du cache ne peut donc pas provoquer de fuite entre
-//! utilisateurs.
+//! **Authenticated requests** (`Authorization`, any cookie, or a
+//! ProxyAuth user passed to the backend in `X-User`): the
+//! response may be person-specific. It is stored, and an
+//! entry served to them, only if the backend explicitly declared it
+//! shareable (`Cache-Control: public` or `s-maxage`). A backend that
+//! knows nothing about caching cannot therefore cause a leak between
+//! users.
 //!
-//! Au service : `Vary` est respecté (une variante par valeur des en-têtes
-//! nommés), une entrée périmée ou marquée `no-cache` est revalidée auprès
-//! du backend (`If-None-Match` / `If-Modified-Since`, `304` → copie
-//! servie), `Cache-Control: no-cache` côté client force une réponse
-//! fraîche. `Age` et `X-Cache: HIT | MISS | REVALIDATED` sont ajoutés.
-//! Une seule requête par ressource part vers le backend pendant un
-//! rechargement ; les autres attendent son résultat.
+//! On serving: `Vary` is honored (one variant per value of the named
+//! headers), an expired or `no-cache` marked entry is revalidated with the
+//! backend (`If-None-Match` / `If-Modified-Since`, `304` → copy
+//! served), client-side `Cache-Control: no-cache` forces a fresh
+//! response. `Age` and `X-Cache: HIT | MISS | REVALIDATED` are added.
+//! Only one request per resource goes to the backend during a
+//! reload; the others wait for its result.
 //!
 //! # force_cache
 //!
-//! `force_cache: true` (avec `ttl`) : ProxyAuth garde les réponses
-//! pendant `ttl` secondes **même si le backend l'interdit** (`no-store`,
-//! `private`, `no-cache`, `max-age=0`, aucun en-tête). Restent exclus :
-//! les statuts d'erreur, les réponses trop grosses, les méthodes autres
-//! que `GET`/`HEAD`. Deux garde-fous :
-//! * le client non plus n'a pas son mot à dire : `Cache-Control: no-cache`
-//!   (rechargement du navigateur), `Pragma: no-cache` ou `no-store` côté
-//!   requête n'empêchent pas de servir la copie ;
-//! * une requête qui porte une identité reçoit **sa propre copie** (clé
-//!   dérivée de `X-User`, sinon `Authorization`, sinon `Cookie`) : un
-//!   utilisateur ne voit jamais la page d'un autre ;
-//! * `Set-Cookie` n'est jamais gardé : il part avec la réponse qui l'a
-//!   reçu, pas avec les copies.
+//! `force_cache: true` (with `ttl`): ProxyAuth keeps responses
+//! for `ttl` seconds **even if the backend forbids it** (`no-store`,
+//! `private`, `no-cache`, `max-age=0`, no headers). Excluded:
+//! error statuses, responses too large, methods other than
+//! `GET`/`HEAD`. Two safeguards:
+//! * the client has no say either: `Cache-Control: no-cache`
+//!   (browser reload), `Pragma: no-cache` or `no-store` on the
+//!   request side do not prevent serving the copy;
+//! * a request carrying an identity receives **its own copy** (key
+//!   derived from `X-User`, else `Authorization`, else `Cookie`): a
+//!   user never sees another's page;
+//! * `Set-Cookie` is never kept: it goes with the response that
+//!   received it, not with the copies.
 //!
-//! `identity_cookie: <nom>` : seul ce cookie identifie l'utilisateur (sa
-//! session) ; les autres (`_csrf`, statistiques) ne créent plus une copie
-//! par valeur, et une requête sans lui est anonyme. `shared: true` (avec
-//! `force_cache`) : une seule copie pour tous, identité ignorée — pour un
-//! contenu identique pour tout le monde.
+//! `identity_cookie: <name>`: only this cookie identifies the user (their
+//! session); the others (`_csrf`, statistics) no longer create a copy
+//! per value, and a request without it is anonymous. `shared: true` (with
+//! `force_cache`): a single copy for everyone, identity ignored — for
+//! content identical for everyone.
 //!
 //! # type: ram | disk
 //!
-//! `ram` (défaut) : en mémoire, perdu au redémarrage. `disk` : LMDB sous
-//! `/opt/proxyauth/db/backend_cache/<cache>/`, conservé au redémarrage ;
-//! `max_size` (ou `max_memory`) en fixe la taille. Les dates étant
-//! enregistrées en temps Unix, le TTL est respecté de la même façon dans
-//! les deux cas.
+//! `ram` (default): in memory, lost on restart. `disk`: LMDB under
+//! `/opt/proxyauth/db/backend_cache/<cache>/`, preserved on restart;
+//! `max_size` (or `max_memory`) fixes its size. Dates being
+//! stored as Unix time, the TTL is honored the same way in
+//! both cases.
 
 use bytes::Bytes;
 use dashmap::DashMap;
