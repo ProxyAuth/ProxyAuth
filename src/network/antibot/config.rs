@@ -4,7 +4,7 @@ use super::*;
 pub enum CoreUsage {
     #[default]
     Full,
-    /// Diviseur ≥ 2 : `cœurs / n − 1`, au moins 1.
+    /// Divisor ≥ 2: `cores / n − 1`, at least 1.
     Divide(u8),
 }
 
@@ -34,7 +34,7 @@ impl<'de> Deserialize<'de> for CoreUsage {
 }
 
 impl CoreUsage {
-    /// Ce que le navigateur reçoit : 0 = tous les cœurs, sinon le diviseur.
+    /// What the browser receives: 0 = all cores, otherwise the divisor.
     pub fn divisor(self) -> u8 {
         match self {
             CoreUsage::Full => 0,
@@ -42,8 +42,8 @@ impl CoreUsage {
         }
     }
 
-    /// Le calcul que fait la page, pour un nombre de cœurs donné (le
-    /// JavaScript fait le même ; sert aux tests et à la documentation).
+    /// The computation the page performs, for a given number of cores (the
+    /// JavaScript does the same; used for tests and documentation).
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn threads(self, cores: u32) -> u32 {
         match self {
@@ -53,8 +53,8 @@ impl CoreUsage {
     }
 }
 
-/// `hostname_check_limit` : `request` requêtes en `period` secondes, sur le
-/// vhost (défaut) ou tout le serveur (`scope: server`).
+/// `hostname_check_limit`: `request` requests in `period` seconds, on the
+/// vhost (default) or the whole server (`scope: server`).
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostnameCheckLimit {

@@ -1,18 +1,18 @@
-//! Anti-bot par preuve de travail (`antibot:`).
+//! Proof-of-work anti-bot (`antibot:`).
 //!
 //! ```yaml
 //! vhosts:
 //!   - vhost: ["git.example.com"]
 //!     antibot:
-//!       random_difficulty: [3, 4]            # ou difficulty: 4
-//!       random_algorithm: ["slow", "fast", "sha512"]   # ou algorithm: fast
-//!       min_start: 2s                        # attente avant le calcul…
-//!       max_start: 5s                        # …tirée entre 2 et 5 s
-//!       webgl: true                          # rendu WebGL exigé
-//!       reject_software_gl: false            # refuser SwiftShader / llvmpipe
-//!       reject_headless: true                # webdriver, fenêtre 0×0
-//!       static_page: "/var/www/abuse.html"   # page à soi, avec {{ script }}
-//!       load_levels:                         # plus de trafic, plus de travail
+//!       random_difficulty: [3, 4]            # or difficulty: 4
+//!       random_algorithm: ["slow", "fast", "sha512"]   # or algorithm: fast
+//!       min_start: 2s                        # wait before computing…
+//!       max_start: 5s                        # …drawn between 2 and 5 s
+//!       webgl: true                          # WebGL render required
+//!       reject_software_gl: false            # reject SwiftShader / llvmpipe
+//!       reject_headless: true                # webdriver, 0×0 window
+//!       static_page: "/var/www/abuse.html"   # custom page, with {{ script }}
+//!       load_levels:                         # more traffic, more work
 //!         - { request: 1000, period: 10, difficulty: 5 }
 //!         - { request: 5000, period: 10, difficulty: 6 }
 //!       cookie_ttl: 604800
@@ -21,44 +21,44 @@
 //!       ip_nofiltered: ["192.168.0.0/24"]
 //! ```
 //!
-//! # Déroulement
+//! # Flow
 //!
-//! Un navigateur sans laissez-passer reçoit une page qui :
-//! 1. vérifie l'environnement : contexte sécurisé, `navigator.webdriver`,
-//!    taille de la fenêtre (une fenêtre 0×0 trahit un navigateur piloté) ;
-//! 2. attend le délai tiré entre `min_start` et `max_start` (un compte à
-//!    rebours s'affiche) — le serveur refuse toute solution arrivée avant ;
-//! 3. effectue un rendu WebGL : quatre passes d'un shader dont la couleur
-//!    dépend du challenge, relues pixel par pixel ;
-//! 4. cherche un `nonce` tel que `hash(challenge + nonce)` commence par
-//!    `difficulty` zéros hexadécimaux, avec une barre de progression ;
-//! 5. envoie le tout à `/.proxyauth/antibot/pass`, qui pose un cookie signé.
+//! A browser without a pass receives a page that:
+//! 1. checks the environment: secure context, `navigator.webdriver`,
+//!    window size (a 0×0 window betrays a driven browser) ;
+//! 2. waits the delay drawn between `min_start` and `max_start` (a
+//!    countdown is shown) — the server rejects any solution arriving before ;
+//! 3. performs a WebGL render: four passes of a shader whose color
+//!    depends on the challenge, read back pixel by pixel ;
+//! 4. searches for a `nonce` such that `hash(challenge + nonce)` starts with
+//!    `difficulty` hexadecimal zeros, with a progress bar ;
+//! 5. sends everything to `/.proxyauth/antibot/pass`, which sets a signed cookie.
 //!
-//! # Algorithmes
+//! # Algorithms
 //!
-//! | `algorithm` | Hash | Calcul côté navigateur |
+//! | `algorithm` | Hash | Browser-side computation |
 //! |---|---|---|
-//! | `fast` | SHA-256 | tous les cœurs (jusqu'à 8) |
-//! | `slow` | SHA-256 | un seul cœur : plus long, pour un même `difficulty` |
-//! | `sha256` | SHA-256 | tous les cœurs |
-//! | `sha512` | SHA-512 | tous les cœurs |
+//! | `fast` | SHA-256 | all cores (up to 8) |
+//! | `slow` | SHA-256 | a single core: longer, for the same `difficulty` |
+//! | `sha256` | SHA-256 | all cores |
+//! | `sha512` | SHA-512 | all cores |
 //!
-//! # Ce que le WebGL prouve, et ce qu'il ne prouve pas
+//! # What WebGL proves, and what it does not
 //!
-//! Il prouve qu'un moteur WebGL a réellement exécuté un shader : un script
-//! sans moteur graphique ne peut pas produire la réponse sans réimplémenter
-//! le calcul. Il ne prouve **pas** qu'une carte graphique physique est
-//! présente : Chrome sans interface utilise un rendu logiciel (SwiftShader).
-//! `reject_software_gl` refuse ces rendus d'après le nom annoncé par le
-//! navigateur — un indice, falsifiable par un robot déterminé. Même chose
-//! pour la taille de fenêtre et `webdriver`. Le coût du calcul, lui, ne se
-//! contourne pas.
+//! It proves that a WebGL engine actually executed a shader: a script
+//! without a graphics engine cannot produce the answer without re-implementing
+//! the computation. It does **not** prove that a physical graphics card is
+//! present: headless Chrome uses software rendering (SwiftShader).
+//! `reject_software_gl` rejects these renders based on the name announced by the
+//! browser — a clue, forgeable by a determined bot. Same goes
+//! for window size and `webdriver`. The computation cost, however, cannot
+//! be bypassed.
 //!
-//! # Sans état côté serveur
+//! # Server-side stateless
 //!
-//! Le challenge est un MAC de tous ses paramètres (horodatage, difficulté,
-//! algorithme, délai, options, IP, navigateur) : ni forgé, ni rejoué
-//! ailleurs, ni assoupli. Le laissez-passer est `expiration . MAC`.
+//! The challenge is a MAC of all its parameters (timestamp, difficulty,
+//! algorithm, delay, options, IP, browser): neither forged, nor replayed
+//! elsewhere, nor loosened. The pass is `expiration . MAC`.
 
 use std::hash::BuildHasher;
 use std::net::IpAddr;
@@ -75,13 +75,13 @@ use crate::hyper_web::dev::{Middleware, Next, ServiceFuture, ServiceRequest};
 use crate::hyper_web::web;
 use crate::network::proxy::{client_ip, find_vhost_route, match_route_idx, request_host};
 
-/// Chemin où le navigateur envoie sa solution.
+/// Path where the browser sends its solution.
 pub const PASS_PATH: &str = "/.proxyauth/antibot/pass";
 const COOKIE: &str = "proxyauth_antibot";
-/// Difficulté maximale : 20 zéros hexadécimaux (80 bits).
+/// Maximum difficulty: 20 hexadecimal zeros (80 bits).
 pub const MAX_DIFFICULTY: u8 = 20;
 
-/// Hashes à calculer en moyenne pour une difficulté : 16^d.
+/// Average hashes to compute for a difficulty: 16^d.
 pub fn expected_hashes(d: u8) -> f64 {
     16f64.powi(i32::from(d))
 }
@@ -92,14 +92,14 @@ pub const FLAG_REJECT_SOFTWARE_GL: u8 = 2;
 pub const FLAG_REJECT_HEADLESS: u8 = 4;
 pub const FLAG_SCALE_WORKERS: u8 = 8;
 
-/// Bits ajoutés pour `w` workers : log2(w) arrondi par défaut, au plus 8.
-/// Chaque bit double le travail : un client à 8 workers a 3 bits de plus
-/// qu'un client à 1 worker, et met donc à peu près le même temps.
+/// Bits added for `w` workers: log2(w) rounded by default, at most 8.
+/// Each bit doubles the work: a client with 8 workers has 3 more bits
+/// than a client with 1 worker, and thus takes about the same time.
 pub fn worker_bits(w: u32) -> u32 {
     (31 - w.max(1).leading_zeros()).min(8)
 }
 
-/// Le hash commence-t-il par `bits` bits nuls ?
+/// Does the hash start with `bits` zero bits?
 pub fn meets_bits(hash: &[u8], bits: u32) -> bool {
     let full = (bits / 8) as usize;
     let rem = bits % 8;
@@ -142,7 +142,7 @@ impl Algorithm {
             _ => "SHA-256",
         }
     }
-    /// `slow` : un seul cœur côté navigateur.
+    /// `slow`: a single core on the browser side.
     fn single_thread(self) -> bool {
         self == Algorithm::Slow
     }
@@ -163,7 +163,7 @@ pub mod pages;
 pub mod rule;
 pub mod store;
 
-// Re-exports globaux pour backward compatibility et pour les tests
+// Global re-exports for backward compatibility and for tests
 #[allow(unused_imports)]
 pub use challenge::*;
 #[allow(unused_imports)]
