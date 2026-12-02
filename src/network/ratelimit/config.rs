@@ -1,103 +1,103 @@
-//! Bloc `ratelimit:` / `bandwidth_max:` — types de configuration et
+//! `ratelimit:` / `bandwidth_max:` block — configuration types and
 //! validation (`Quota`).
 
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-// ─── Clé du compteur ──────────────────────────────────────────────────
+// ─── Counter key ──────────────────────────────────────────────────
 
-/// Ce qui identifie « un client » pour le compteur.
+/// What identifies "a client" for the counter.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RateLimitKey {
-    /// Adresse IP du client (défaut).
+    /// Client's IP address (default).
     #[default]
     Ip,
-    /// Utilisateur du jeton (Bearer ou cookie de session) si valide,
-    /// sinon l'IP — comme l'ancien limiteur « proxy ».
+    /// Token user (Bearer or session cookie) if valid,
+    /// else the IP — like the old "proxy" limiter.
     User,
-    /// Utilisateur **et** IP : un compteur par couple (utilisateur, IP)
-    /// pour les requêtes authentifiées, l'IP seule pour les autres.
+    /// User **and** IP: one counter per (user, IP) pair
+    /// for authenticated requests, IP alone for others.
     ///
-    /// Derrière une même IP (NAT d'entreprise, opérateur mobile, proxy),
-    /// chaque utilisateur connecté a son propre compteur : un client
-    /// bruyant ne bloque pas ses voisins. Et un même compte utilisé depuis
-    /// plusieurs endroits n'a pas un seul compteur partagé — un jeton volé
-    /// et rejoué ailleurs ne vide pas le quota du titulaire légitime.
-    /// Aussi accepté : `ip_user`.
+    /// Behind a single IP (corporate NAT, mobile carrier, proxy),
+    /// each logged-in user has their own counter: a noisy client
+    /// does not block their neighbors. And the same account used from
+    /// multiple places does not have a single shared counter — a stolen token
+    /// and replayed elsewhere does not drain the legitimate holder's quota.
+    /// Also accepted: `ip_user`.
     #[serde(alias = "ip_user")]
     UserIp,
-    /// Valeur d'un cookie choisi (`cookie_name`), par exemple le cookie de
-    /// session d'une application : un compteur par session. Sans ce
-    /// cookie, l'IP.
+    /// Value of a chosen cookie (`cookie_name`), for example an application's
+    /// session cookie: one counter per session. Without this
+    /// cookie, the IP.
     ///
-    /// La valeur vient du client : un client qui en change à chaque
-    /// requête obtient chaque fois un compteur neuf. Associez-la à
-    /// `ip_ceiling`, qui plafonne l'adresse quelles que soient les valeurs.
-    /// La valeur n'est jamais stockée telle quelle : seule son empreinte
-    /// (BLAKE3) sert de clé et apparaît dans les journaux.
+    /// The value comes from the client: a client that changes it on every
+    /// request gets a fresh counter each time. Pair it with
+    /// `ip_ceiling`, which caps the address regardless of values.
+    /// The value is never stored as-is: only its fingerprint
+    /// (BLAKE3) serves as key and appears in logs.
     Cookie,
-    /// Cookie **et** IP, avec un plafond par IP intégré : la forme simple
-    /// et sûre de `cookie`.
+    /// Cookie **and** IP, with an integrated per-IP ceiling: the simple
+    /// and safe form of `cookie`.
     ///
-    /// * Un compteur par couple (valeur du cookie, IP) : chaque session a
-    ///   le sien, et un cookie volé rejoué depuis une autre IP ne vide pas
-    ///   le quota de la vraie session.
-    /// * Un plafond par IP, toujours présent : `ip_ceiling` s'il est écrit,
-    ///   sinon [`IMPLICIT_CEILING_FACTOR`] fois la limite du bloc. Un client
-    ///   qui change de cookie à chaque requête est arrêté par ce plafond.
+    /// * One counter per (cookie value, IP) pair: each session has
+    ///   its own, and a stolen cookie replayed from another IP does not drain
+    ///   the real session's quota.
+    /// * A per-IP ceiling, always present: `ip_ceiling` if written,
+    ///   else [`IMPLICIT_CEILING_FACTOR`] times the block's limit. A client
+    ///   that changes cookie on every request is stopped by this ceiling.
     ///
-    /// Aussi accepté : `ip_cookie`.
+    /// Also accepted: `ip_cookie`.
     #[serde(alias = "ip_cookie")]
     CookieIp,
 }
 
-/// Plafond par IP implicite de `key: cookie_ip`, en multiple de la limite
-/// du bloc. Une limite identique à celle d'une session ferait partager un
-/// seul quota à toutes les sessions d'une même IP — exactement `key: ip`.
-/// Dix fois laisse une dizaine de sessions actives derrière un NAT avant
-/// que le plafond ne joue ; `ip_ceiling` permet de régler autrement.
+/// Implicit per-IP ceiling for `key: cookie_ip`, as a multiple of the
+/// block's limit. A limit identical to a session's would make all
+/// sessions behind a single IP share one quota — exactly `key: ip`.
+/// Ten times leaves about ten active sessions behind a NAT before
+/// the ceiling kicks in; `ip_ceiling` allows adjusting otherwise.
 pub const IMPLICIT_CEILING_FACTOR: u32 = 10;
 
-// ─── Bloc `ratelimit:` ────────────────────────────────────────────────
+// ─── `ratelimit:` block ────────────────────────────────────────────────
 
-/// Bloc `ratelimit:` d'un vhost ou d'une route.
+/// `ratelimit:` block of a vhost or route.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RateLimitConfig {
-    /// N requêtes par seconde.
+    /// N requests per second.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_req_per_sec: Option<u32>,
 
-    /// N requêtes par fenêtre de `period` secondes.
+    /// N requests per `period`-second window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_request: Option<u32>,
 
-    /// Fenêtre de `limit_request`, en secondes (défaut 60).
+    /// Window for `limit_request`, in seconds (default 60).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub period: Option<u64>,
 
-    /// Rafale tolérée ; par défaut égale au nombre de requêtes de la
-    /// fenêtre.
+    /// Tolerated burst; by default equal to the number of requests in the
+    /// window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub burst: Option<u32>,
 
-    /// Durée de blocage (secondes) après un dépassement ; 0 = aucun
-    /// blocage supplémentaire.
+    /// Block duration (seconds) after exceeding; 0 = no
+    /// additional blocking.
     #[serde(default)]
     pub timeout: u64,
 
     #[serde(default)]
     pub key: RateLimitKey,
 
-    /// Limite spécifique aux chemins d'authentification.
-    /// Absente : ces chemins suivent la limite générale.
+    /// Limit specific to authentication paths.
+    /// Absent: these paths follow the general limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<Box<RateLimitConfig>>,
 
-    /// Nom du cookie dont la valeur sert de clé, avec `key: cookie`.
-    /// Aussi accepté : `custom_cookie`.
+    /// Name of the cookie whose value serves as key, with `key: cookie`.
+    /// Also accepted: `custom_cookie`.
     #[serde(
         default,
         alias = "custom_cookie",
@@ -105,47 +105,47 @@ pub struct RateLimitConfig {
     )]
     pub cookie_name: Option<String>,
 
-    /// Plafond par IP, vérifié en plus de la clé : toutes les requêtes
-    /// d'une adresse, quels que soient leurs cookies ou utilisateurs, ne
-    /// dépassent jamais ce débit. Mêmes champs de débit que le bloc
-    /// (`limit_req_per_sec` ou `limit_request` + `period`, `burst`,
-    /// `timeout`) ; il compte toujours par IP.
+    /// Per-IP ceiling, checked in addition to the key: all requests
+    /// from an address, whatever their cookies or users, never
+    /// exceed this rate. Same rate fields as the block
+    /// (`limit_req_per_sec` or `limit_request` + `period`, `burst`,
+    /// `timeout`); it always counts per IP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ip_ceiling: Option<Box<RateLimitConfig>>,
 
-    /// Pénalité progressive : chaque récidive multiplie `timeout`.
+    /// Progressive penalty: each recurrence multiplies `timeout`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub penalty: Option<PenaltyConfig>,
 
-    /// Coût des requêtes : une archive peut valoir 10 requêtes simples.
-    /// La première règle qui correspond s'applique ; sinon 1.
+    /// Request cost: an archive may count as 10 simple requests.
+    /// The first matching rule applies; otherwise 1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub costs: Vec<CostRule>,
 
-    /// Limites resserrées quand le processeur sature.
+    /// Tightened limits when the processor saturates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adaptive: Option<AdaptiveConfig>,
 
-    /// Rempli par `expand_vhost_groups` quand une route hérite le bloc de
-    /// son groupe `vhosts:` (index du groupe). Les routes d'un même groupe
-    /// partagent alors un compteur ; une route qui écrit son propre bloc
-    /// (`None`) a toujours le sien, même avec des valeurs identiques.
+    /// Filled by `expand_vhost_groups` when a route inherits the block from
+    /// its `vhosts:` group (group index). Routes of the same group
+    /// then share a counter; a route that writes its own block
+    /// (`None`) always has its own, even with identical values.
     #[serde(skip)]
     pub inherited_from_group: Option<usize>,
 }
 
-/// `penalty:` — le blocage d'une récidive dure `timeout × factor^n`
-/// (n = récidives précédentes), plafonné à `max`. Les récidives sont
-/// oubliées après `forget_after` secondes sans dépassement.
+/// `penalty:` — the block for a recurrence lasts `timeout × factor^n`
+/// (n = previous recurrences), capped at `max`. Recurrences are
+/// forgotten after `forget_after` seconds without exceeding.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PenaltyConfig {
     #[serde(default = "default_penalty_factor")]
     pub factor: u32,
-    /// Plafond du blocage, en secondes.
+    /// Block ceiling, in seconds.
     #[serde(default = "default_penalty_max")]
     pub max: u64,
-    /// Oubli des récidives, en secondes.
+    /// Forgetting of recurrences, in seconds.
     #[serde(default = "default_penalty_forget")]
     pub forget_after: u64,
 }
@@ -159,7 +159,7 @@ fn default_penalty_forget() -> u64 {
     600
 }
 
-/// Une règle de `costs:` : `regex` (sur le chemin) et/ou `methods`.
+/// A `costs:` rule: `regex` (on the path) and/or `methods`.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CostRule {
@@ -170,8 +170,8 @@ pub struct CostRule {
     pub cost: u32,
 }
 
-/// `adaptive:` — au-delà de `cpu_threshold` % d'occupation processeur, le
-/// coût de chaque requête augmente, jusqu'à `1 / min_factor` à 100 %.
+/// `adaptive:` — beyond `cpu_threshold` % CPU usage, the
+/// cost of each request increases, up to `1 / min_factor` at 100%.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AdaptiveConfig {
