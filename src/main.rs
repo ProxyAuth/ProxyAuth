@@ -80,9 +80,9 @@ use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::fmt::time::FormatTime;
 use tracing_subscriber::{EnvFilter, Registry, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
-// L'allocateur est choisi à la compilation : mimalloc par défaut,
-// jemalloc avec `--features jemalloc`. Il sert avant même la lecture de
-// config.json, d'où l'impossibilité de le régler là.
+// The allocator is chosen at compile time: mimalloc by default,
+// jemalloc with `--features jemalloc`. It is in service before even reading
+// config.json, hence the impossibility of setting it there.
 #[cfg(not(feature = "jemalloc"))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -91,7 +91,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
-/// Nom de l'allocateur compilé, affiché au démarrage.
+/// Name of the compiled allocator, displayed at startup.
 const ALLOCATOR: &str = if cfg!(feature = "jemalloc") {
     "jemalloc"
 } else {
@@ -110,18 +110,18 @@ impl FormatTime for LocalTime {
     }
 }
 
-/// `mi_option_purge_delay` (même position dans mimalloc v2 et v3).
+/// `mi_option_purge_delay` (same position in mimalloc v2 and v3).
 #[cfg(not(feature = "jemalloc"))]
 const MI_OPTION_PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
 
-/// Applique `purge_delay` (config.json, en secondes) à l'allocateur.
+/// Applies `purge_delay` (config.json, in seconds) to the allocator.
 ///
-/// mimalloc garde la mémoire libérée un moment avant de la rendre au
-/// système, pour la réutiliser sans appel système (1 s par défaut, et
-/// davantage pour ses arènes). Sous une charge qui varie, la RSS reste
-/// donc plus haute que la mémoire réellement utilisée. `0` la rend
-/// aussitôt : mesuré à environ −20 % de RSS avec 2 000 connexions
-/// HTTP/2 ouvertes, pour un léger surcoût d'appels système.
+/// mimalloc keeps freed memory for a while before returning it to the
+/// system, to reuse it without a system call (1s by default, and
+/// more for its arenas). Under varying load, RSS therefore stays
+/// higher than the memory actually used. `0` returns it
+/// immediately: measured at about −20% RSS with 2,000
+/// open HTTP/2 connections, for a slight system call overhead.
 fn apply_purge_delay(seconds: Option<f64>) {
     let Some(secs) = seconds else { return };
     if !secs.is_finite() || secs < 0.0 {
@@ -135,14 +135,14 @@ fn apply_purge_delay(seconds: Option<f64>) {
 
 #[cfg(not(feature = "jemalloc"))]
 fn set_allocator_purge_delay_ms(ms: i64) {
-    // SAFETY: réglage d'une option de mimalloc, sans pointeur ; mimalloc
-    // le prend en compte aux prochaines purges.
+    // SAFETY: setting a mimalloc option, no pointer; mimalloc
+    // takes it into account on the next purges.
     unsafe { libmimalloc_sys::mi_option_set(MI_OPTION_PURGE_DELAY, ms as std::os::raw::c_long) };
 }
 
-/// jemalloc : l'équivalent de `purge_delay` est le délai de « décroissance »
-/// des pages libérées (`dirty_decay_ms`, puis `muzzy_decay_ms`). Réglé pour
-/// les arènes à venir (`arenas.*`) et pour toutes celles qui existent déjà
+/// jemalloc: the equivalent of `purge_delay` is the "decay" delay
+/// of freed pages (`dirty_decay_ms`, then `muzzy_decay_ms`). Set for
+/// future arenas (`arenas.*`) and for all existing ones
 /// (`arena.4096.*`, 4096 = MALLCTL_ARENAS_ALL).
 #[cfg(feature = "jemalloc")]
 fn set_allocator_purge_delay_ms(ms: i64) {
@@ -153,8 +153,8 @@ fn set_allocator_purge_delay_ms(ms: i64) {
         &b"arena.4096.dirty_decay_ms\0"[..],
         &b"arena.4096.muzzy_decay_ms\0"[..],
     ] {
-        // SAFETY: noms d'options jemalloc terminés par NUL, valeur de type
-        // ssize_t comme le documente jemalloc pour ces options.
+        // SAFETY: jemalloc option names terminated by NUL, value of type
+        // ssize_t as documented by jemalloc for these options.
         if let Err(e) = unsafe { tikv_jemalloc_ctl::raw::write(name, value) } {
             warn!(
                 "jemalloc: cannot set {}: {e}",
@@ -210,12 +210,12 @@ async fn create_listener(
     let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
     socket.set_reuse_address(true)?;
     socket.set_reuse_port(true)?;
-    // Hérité par les connexions acceptées sous Linux.
+    // Inherited by accepted connections on Linux.
     socket.set_nodelay(true)?;
-    // 0 = laisser le noyau dimensionner les tampons. Fixer SO_SNDBUF /
-    // SO_RCVBUF désactive l'auto-dimensionnement TCP (tcp_moderate_rcvbuf)
-    // pour toutes les connexions acceptées : avec 64 Kio, une connexion
-    // vers un client à 50 ms plafonnait vers 1 Mo/s, quel que soit le lien.
+    // 0 = let the kernel size the buffers. Setting SO_SNDBUF /
+    // SO_RCVBUF disables TCP auto-tuning (tcp_moderate_rcvbuf)
+    // for all accepted connections: with 64 KiB, a connection
+    // to a client at 50ms was capped at about 1 MB/s, regardless of the link.
     if send_buf_size > 0 {
         socket.set_send_buffer_size(send_buf_size)?;
     }
@@ -370,19 +370,19 @@ macro_rules! build_app {
         App::new()
             .app_data(state.clone())
             .app_data(web::PayloadConfig::new(state.config.max_body_size))
-            // Ordre voulu : le dernier `wrap` enregistré est le plus
-            // extérieur. De l'intérieur vers l'extérieur :
-            // * VhostRateLimit — limite de débit du vhost/de la route
-            //   (`ratelimit:` dans routes.yml), avant tout handler, y
-            //   compris /auth ;
-            // * VhostListenGuard — le vhost est-il servi sur ce port et
-            //   dans ce protocole ? (421 / 505 sinon) ;
-            // * CORS, puis Compress ;
-            // * AccessLogger, le plus extérieur, pour journaliser le statut
-            //   final de *toute* requête, 421/429/505 compris, avec la
-            //   taille réellement envoyée (compressée).
-            // Anti-bot (`antibot:`) : à l'intérieur du rate limit, qui
-            // protège donc aussi la page de vérification et sa réponse.
+            // Desired order: the last registered `wrap` is the
+            // outermost. From inside to outside:
+            // * VhostRateLimit — vhost/route rate limit
+            //   (`ratelimit:` in routes.yml), before any handler, including
+            //   /auth;
+            // * VhostListenGuard — is the vhost served on this port and
+            //   protocol? (421/505 otherwise);
+            // * CORS, then Compress;
+            // * AccessLogger, the outermost, to log the final status
+            //   of *every* request, 421/429/505 included, with the
+            //   size actually sent (compressed).
+            // Anti-bot (`antibot:`): inside the rate limit, which
+            // therefore also protects the verification page and its response.
             .wrap(network::antibot::AntiBot {
                 state: state.clone(),
             })
@@ -393,8 +393,8 @@ macro_rules! build_app {
             .wrap(VhostListenGuard {
                 state: state.clone(),
             })
-            // En-têtes de sécurité automatiques (`discovery-csp`), sur les
-            // réponses HTTPS — y compris 421/429/505 produits plus bas.
+            // Automatic security headers (`discovery-csp`), on
+            // HTTPS responses — including 421/429/505 produced lower down.
             .wrap(network::security_headers::SecurityHeaders {
                 state: state.clone(),
             })
@@ -492,9 +492,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("allocator: {ALLOCATOR}");
     apply_purge_delay(config.purge_delay);
 
-    // Limite de fichiers ouverts : 1024 par défaut sous Linux, soit un
-    // plafond d'environ 1000 connexions simultanées. Relevée ici, tant
-    // que le processus est encore root (la limite survit à l'abandon
+    // Open file limit: 1024 by default on Linux, i.e. a
+    // ceiling of about 1000 simultaneous connections. Raised here, while
+    // the process is still root (the limit survives dropping
     // des droits) — voir network::fdlimit.
     match network::fdlimit::raise() {
         Ok(l) => {
@@ -513,7 +513,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Le noyau plafonne silencieusement la file d'attente de `listen()`
-    // à `net.core.somaxconn`.
+    // to `net.core.somaxconn`.
     if let Some(somaxconn) = fs::read_to_string("/proc/sys/net/core/somaxconn")
         .ok()
         .and_then(|s| s.trim().parse::<u32>().ok())
@@ -763,7 +763,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_routes(&mut routes.routes);
     let routes = Arc::new(routes);
 
-    // Pools de connexions vers les backends : un par worker, d'où le
+    // Connection pools to backends: one per worker, hence the
     // partage de `max_idle_per_host` entre tous les workers.
     network::shared_client::set_worker_threads(
         config.worker as usize * config.num_instances.max(1) as usize,
@@ -799,7 +799,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // Caches internes (désactivés par défaut) : globaux et par vhost.
+    // Internal caches (disabled by default): global and per vhost.
     network::fs_cache::init(&config.internal_cache, &routes.routes);
     network::compression::init_compressed_caches(&config.internal_cache, &routes.routes);
     match network::antibot::init(&routes.routes, &config.secret) {
@@ -843,7 +843,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let ip_blocklist: Arc<arc_swap::ArcSwap<Vec<crate::network::ipnet::IpNet>>> =
         Arc::new(arc_swap::ArcSwap::from_pointee(Vec::new()));
-    // Deux parts, fusionnées dans `ip_blocklist` : les sources
+    // Two parts, merged into `ip_blocklist`: the sources
     // `ip_blocklists`, et (`antibots_auto`) les fichiers `ban.export` de
     // l'anti-bot, relus toutes les 15 s.
     let bl_sources: Arc<arc_swap::ArcSwap<Vec<crate::network::ipnet::IpNet>>> =
@@ -1181,8 +1181,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(err) => warn!("Failed to decrypt keystore: {:?}", err),
     }
 
-    // Ancien emplacement du rate limit : il vit désormais dans routes.yml,
-    // par vhost. Le signaler plutôt que de l'ignorer en silence.
+    // Old rate limit location: it now lives in routes.yml,
+    // per vhost. Signal it rather than ignoring it silently.
     if let Ok(raw) = fs::read_to_string("/etc/proxyauth/config/config.json") {
         if raw.contains("\"ratelimit_auth\"") || raw.contains("\"ratelimit_proxy\"") {
             eprintln!(
@@ -1191,7 +1191,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // Limiteurs de débit, construits une seule fois et partagés par toutes
+    // Rate limiters, built once and shared by all
     // les instances et tous leurs workers : un seul compteur par vhost,
     // quel que soit `num_instances`.
     let limiters = match RateLimiters::from_routes(&routes.routes) {
@@ -1204,8 +1204,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     limiters.spawn_purge(Duration::from_secs(60));
     let ratelimit_summary = RateLimiters::describe(&routes.routes);
 
-    // Ports à ouvrir : celui de config.json + le `port` de chaque vhost,
-    // sur chacune des adresses `host` de config.json.
+    // Ports to open: the one from config.json + the `port` of each vhost,
+    // on each of the `host` addresses from config.json.
     let plan = ListenPlan::build(&routes.routes, config.port);
     let bind_addrs = config.bind_addresses();
     let addrs: Vec<(String, u16)> = plan
@@ -1293,8 +1293,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     def_config::ensure_running_as(config.effective_run_user());
 
     let results = join_all(server_futures).await;
-    // Anti-bot : bannissements et détections gardés pour le prochain
-    // démarrage (`ban.store`).
+    // Anti-bot: bans and detections kept for the next
+    // startup (`ban.store`).
     network::antibot::save_all_stores();
     for r in results {
         match r {
@@ -1328,7 +1328,7 @@ mod tests {
     fn purge_delay_reaches_mimalloc() {
         let before = unsafe { libmimalloc_sys::mi_option_get(MI_OPTION_PURGE_DELAY) };
         if std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
-            // Bonne option visée : le défaut documenté de mimalloc v3.
+            // Good target option: the documented default of mimalloc v3.
             assert_eq!(before, 1000, "index 15 must be mimalloc's purge_delay");
         }
         apply_purge_delay(Some(0.25));
@@ -1341,7 +1341,7 @@ mod tests {
             unsafe { libmimalloc_sys::mi_option_get(MI_OPTION_PURGE_DELAY) },
             0
         );
-        apply_purge_delay(Some(-1.0)); // refusé : valeur inchangée
+        apply_purge_delay(Some(-1.0)); // rejected: value unchanged
         assert_eq!(
             unsafe { libmimalloc_sys::mi_option_get(MI_OPTION_PURGE_DELAY) },
             0
@@ -1358,7 +1358,7 @@ mod tests {
         assert_eq!(read(b"arenas.muzzy_decay_ms\0"), 250);
         apply_purge_delay(Some(0.0));
         assert_eq!(read(b"arenas.dirty_decay_ms\0"), 0);
-        apply_purge_delay(Some(-1.0)); // refusé : valeur inchangée
+        apply_purge_delay(Some(-1.0)); // rejected: value unchanged
         assert_eq!(read(b"arenas.dirty_decay_ms\0"), 0);
     }
 
