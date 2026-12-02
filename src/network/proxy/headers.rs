@@ -39,9 +39,9 @@ pub fn inject_header(mut builder: Builder, username: &str, config: &AppConfig) -
     if let Some(groups) = config.groups_for_username(username) {
         let groups_str = groups.join(",");
         if let Ok(val) = hyper::header::HeaderValue::from_str(&groups_str) {
-            // `X-User-Groups` est le nom documenté ; `x-groups` reste
-            // envoyé pour les backends qui le lisent déjà. Les deux sont
-            // retirés de ce que le client envoie (voir les filtres).
+            // `X-User-Groups` is the documented name; `x-groups` is still
+            // sent for backends that already read it. Both are stripped
+            // from what the client sends (see filters).
             builder = builder.header("x-user-groups", val.clone());
             builder = builder.header("x-groups", val);
         }
@@ -89,8 +89,8 @@ pub fn is_trusted_peer(req: &HttpRequest, config: &AppConfig) -> bool {
         .unwrap_or(false)
 }
 
-/// Relais de confiance : la boucle locale, ou une entrée de
-/// `trust_proxy_forward_for` (adresse ou réseau).
+/// Trusted relay: loopback, or an entry from
+/// `trust_proxy_forward_for` (address or network).
 pub fn is_trusted_ip(ip: &IpAddr, config: &AppConfig) -> bool {
     if ALWAYS_TRUSTED.iter().any(|net| net.contains(ip)) {
         return true;
@@ -118,20 +118,20 @@ pub fn client_ip(req: &HttpRequest, config: &AppConfig) -> Option<IpAddr> {
     }))
 }
 
-/// L'adresse du client, à partir de la connexion et des en-têtes posés
-/// par des relais de confiance.
+/// The client address, from the connection and headers set by
+/// trusted relays.
 ///
-/// `X-Forwarded-For` se lit **de droite à gauche** : chaque relais ajoute
-/// à droite l'adresse qui l'a contacté, et tout ce qui est à gauche du
-/// dernier relais de confiance a été écrit par le client lui-même. On
-/// remonte donc tant que l'adresse est celle d'un relais de confiance, et
-/// la première qui ne l'est pas est le client. Prendre la première de la
-/// liste, comme avant, laissait un client choisir son IP (`X-Forwarded-For:
-/// 1.2.3.4`) et contourner rate limit, listes de blocage et `allow_ips`.
+/// `X-Forwarded-For` is read **right to left**: each relay appends
+/// on the right the address that contacted it, and everything to the left of
+/// the last trusted relay was written by the client itself. We therefore
+/// walk back as long as the address is that of a trusted relay, and
+/// the first one that is not is the client. Taking the first in the
+/// list, as before, allowed a client to choose its IP (`X-Forwarded-For:
+/// 1.2.3.4`) and bypass rate limit, block lists and `allow_ips`.
 ///
-/// Une valeur illisible arrête la lecture : on ne fait confiance à rien
-/// au-delà. Sans `X-Forwarded-For`, `X-Real-IP` (posé par le relais) est
-/// utilisé ; sans relais de confiance, l'adresse de la connexion.
+/// An unreadable value stops the reading: we trust nothing
+/// beyond it. Without `X-Forwarded-For`, `X-Real-IP` (set by the relay) is
+/// used; without a trusted relay, the connection address.
 pub fn resolve_client_ip(
     peer: IpAddr,
     forwarded_headers: &[&str],
@@ -148,8 +148,8 @@ pub fn resolve_client_ip(
         .filter(|h| !h.is_empty())
         .collect();
     if !hops.is_empty() {
-        // Le dernier relais de confiance rencontré, si toute la chaîne
-        // l'est : c'est alors lui le plus proche du client qu'on connaisse.
+        // The last trusted relay encountered, if the whole chain
+        // is trusted: it is then the closest to the client that we know.
         let mut nearest = peer;
         for hop in hops.iter().rev() {
             match hop.parse::<IpAddr>() {
@@ -174,29 +174,29 @@ pub fn strips_upstream_accept_encoding(rule: &RouteRule, config: &AppConfig) -> 
     )
 }
 
-/// Pourquoi le backend n'a pas fourni de réponse.
+/// Why the backend did not provide a response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UpstreamFailure {
-    /// Connexion refusée/réinitialisée, DNS, TLS, réponse invalide, ou
-    /// tous les backends d'un pool en échec.
+    /// Connection refused/reset, DNS, TLS, invalid response, or
+    /// all backends in a pool failed.
     Unreachable,
-    /// Aucune réponse dans `backend_timeout`.
+    /// No response within `backend_timeout`.
     Timeout,
 }
 
-/// Réponse quand le backend d'une route existante ne répond pas.
+/// Response when the backend of an existing route does not respond.
 ///
-/// Mêmes statuts que nginx/Envoy (RFC 9110 § 15.6) :
-/// * `502 Bad Gateway` — ProxyAuth n'a pas obtenu de réponse valide du
-///   backend (service arrêté, connexion refusée…) ;
-/// * `504 Gateway Timeout` — le backend n'a pas répondu à temps.
+/// Same statuses as nginx/Envoy (RFC 9110 § 15.6):
+/// * `502 Bad Gateway` — ProxyAuth did not get a valid response from
+///   the backend (service stopped, connection refused…);
+/// * `504 Gateway Timeout` — the backend did not respond in time.
 ///
-/// `503 Service Unavailable` reste réservé à ce que ProxyAuth rend
-/// indisponible lui-même (maintenance `redirect_protect`, fonctionnalité
-/// non configurée), et `404` à une URL qu'aucune route ne couvre.
+/// `503 Service Unavailable` remains reserved for what ProxyAuth itself
+/// makes unavailable (maintenance `redirect_protect`, unconfigured
+/// feature), and `404` to a URL no route covers.
 ///
-/// `cors` ajoute les en-têtes CORS de la route (closure locale du
-/// handler, qui connaît la route et la configuration).
+/// `cors` adds the route's CORS headers (local closure of the
+/// handler, which knows the route and configuration).
 pub(crate) fn upstream_failure(
     why: UpstreamFailure,
     cors: impl FnOnce(&mut HttpResponseBuilder),
