@@ -1,44 +1,43 @@
-//! Cache mémoire des fichiers servis par les routes statiques et les
-//! pages d'erreur.
+//! In-memory cache for files served by static routes and
+//! error pages.
 //!
-//! # Pourquoi
+//! # Why
 //!
-//! Servir un fichier statique coûtait jusqu'à cinq opérations sur le
-//! système de fichiers par requête (`canonicalize` ×2, `metadata` ×2,
-//! `read`), chacune via `tokio::fs`, donc chacune avec un aller-retour
-//! vers le pool de threads bloquants de tokio. Le contenu, lui, ne
-//! change presque jamais.
+//! Serving a static file cost up to five filesystem operations per
+//! request (`canonicalize` ×2, `metadata` ×2, `read`), each via `tokio::fs`, so each with a round-trip
+//! to tokio's blocking thread pool. The content, however,
+//! rarely changes.
 //!
-//! # Comment
+//! # How
 //!
-//! * **Rien n'est chargé au démarrage.** Un fichier n'entre en mémoire
-//!   qu'à sa première demande, et seulement s'il passe les filtres de
-//!   `internal_cache` (taille, extension, type MIME — voir
+//! * **Nothing is loaded at startup.** A file enters memory
+//!   only on its first request, and only if it passes the
+//!   `internal_cache` filters (size, extension, MIME type — see
 //!   `config::internal_cache`).
-//! * **Chargé une seule fois** : si plusieurs requêtes demandent en même
-//!   temps un fichier absent du cache, une seule le lit ; les autres
-//!   attendent et reçoivent la même copie.
-//! * **Les autres fichiers sont envoyés en flux depuis le disque**, par
-//!   blocs de 64 Ko : un téléchargement de 2 Go coûte quelques dizaines
-//!   de Ko de mémoire, pas 2 Go (c'était le cas avant : chaque requête
-//!   lisait le fichier entier en mémoire).
-//! * Résolutions de chemin, types (fichier / dossier) et contenus sont
-//!   gardés en mémoire.
-//! * Une entrée est **revalidée au plus une fois par
-//!   [`REVALIDATE_EVERY`]** : pour un contenu, un seul `stat` compare la
-//!   taille et la date de modification ; s'il a changé, il est relu. Une
-//!   modification sur disque est donc visible en moins d'une seconde,
-//!   sans redémarrage — pas d'invalidation manuelle à prévoir.
-//! * Les échecs (fichier absent…) sont mémorisés aussi, une seconde :
-//!   une rafale de requêtes vers des chemins inexistants ne se traduit
-//!   pas en rafale d'appels système.
-//! * Tout est borné : `internal_cache.max_file_size` par fichier,
-//!   `internal_cache.max_memory` au total (éviction des moins utilisés),
-//!   [`MAX_PATHS`] entrées de chemins. Les
-//!   clés peuvent venir de requêtes arbitraires ; la mémoire, elle, ne
-//!   peut pas grossir sans limite.
-//! * Le contenu est un [`Bytes`] partagé : envoyer un fichier en cache ne
-//!   le recopie pas.
+//! * **Loaded once**: if multiple requests ask for the same
+//!   time for a file not in the cache, only one reads it; the others
+//!   wait and receive the same copy.
+//! * **Other files are streamed from disk**, in
+//!   64 KiB blocks: a 2 GB download costs a few tens
+//!   of KiB of memory, not 2 GB (that was the case before: each request
+//!   read the entire file into memory).
+//! * Path resolutions, types (file / directory) and contents are
+//!   kept in memory.
+//! * An entry is **revalidated at most once per
+//!   [`REVALIDATE_EVERY`]**: for a content, a single `stat` compares
+//!   size and modification date; if it changed, it is re-read. A
+//!   change on disk is therefore visible in less than a second,
+//!   without restart — no manual invalidation needed.
+//! * Failures (missing file…) are also memorized, for one second:
+//!   a burst of requests to non-existent paths does not translate
+//!   into a burst of system calls.
+//! * Everything is bounded: `internal_cache.max_file_size` per file,
+//!   `internal_cache.max_memory` total (least-recently-used eviction),
+//!   [`MAX_PATHS`] path entries. Keys
+//!   can come from arbitrary requests; memory, however, cannot
+//!   grow without limit.
+//! * The content is a shared [`Bytes`]: sending a cached file does not
+//!   copy it.
 
 use bytes::Bytes;
 use once_cell::sync::Lazy;
@@ -49,16 +48,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-/// Délai maximal avant qu'une modification sur disque soit prise en compte.
+/// Maximum delay before a disk change is taken into account.
 pub const REVALIDATE_EVERY: Duration = Duration::from_secs(1);
 
-/// Mémoire totale consacrée aux contenus, si `init` n'a pas été appelé.
+/// Total memory dedicated to contents, if `init` was not called.
 pub const BYTES_BUDGET: u64 = crate::config::internal_cache::DEFAULT_MAX_MEMORY;
 
-/// Entrées de résolution de chemin / type de fichier.
+/// Path resolution / file type entries.
 pub const MAX_PATHS: usize = 50_000;
 
-/// Un fichier lu, avec de quoi détecter qu'il a changé.
+/// A read file, with enough to detect that it changed.
 #[derive(Debug)]
 pub struct CachedFile {
     pub bytes: Bytes,
@@ -67,8 +66,8 @@ pub struct CachedFile {
 }
 
 impl CachedFile {
-    /// Validateur HTTP faible, dérivé de la taille et de la date de
-    /// modification (même principe que nginx).
+    /// Weak HTTP validator, derived from size and modification date
+    /// (same principle as nginx).
     pub fn etag(&self) -> String {
         let nanos = self
             .modified
