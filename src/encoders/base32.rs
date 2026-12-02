@@ -1,8 +1,8 @@
-//! Implémentation interne de base32 pour remplacer la dépendance externe
+//! Internal base32 implementation replacing the external dependency
 
 const ALPHABET: [u8; 32] = *b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-/// Encode des données en base32 (RFC 4648)
+/// Encode data as base32 (RFC 4648)
 pub fn encode_base32(data: &[u8]) -> String {
     if data.is_empty() {
         return String::new();
@@ -28,7 +28,7 @@ pub fn encode_base32(data: &[u8]) -> String {
         result.push(ALPHABET[index] as char);
     }
 
-    // Padding avec '='
+    // Pad with '='
     let pad_len = (8 - result.len() % 8) % 8;
     for _ in 0..pad_len {
         result.push('=');
@@ -37,7 +37,7 @@ pub fn encode_base32(data: &[u8]) -> String {
     result
 }
 
-/// Décode une chaîne base32
+/// Decode a base32 string
 pub fn decode_base32(s: &str) -> Vec<u8> {
     let s = s.trim().trim_end_matches('=');
     let mut result = Vec::new();
@@ -67,7 +67,7 @@ pub fn decode_base32(s: &str) -> Vec<u8> {
     result
 }
 
-/// Décode une chaîne base32 (sans padding) et retourne une Option
+/// Decode a base32 string (no padding), returning Option
 pub fn decode_base32_opt(s: &str) -> Option<Vec<u8>> {
     let result = decode_base32(s);
     if result.is_empty() && !s.trim().trim_end_matches('=').is_empty() {
@@ -77,7 +77,7 @@ pub fn decode_base32_opt(s: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// Décode une chaîne base32 (sans padding) et retourne un Result
+/// Decode a base32 string (no padding), returning Result
 pub fn decode_base32_result(s: &str) -> Result<Vec<u8>, String> {
     match decode_base32_opt(s) {
         Some(bytes) => Ok(bytes),

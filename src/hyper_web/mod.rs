@@ -1,10 +1,10 @@
-//! Couche web de ProxyAuth, construite directement sur hyper 1.x.
+//! ProxyAuth web layer, built directly on hyper 1.x.
 //!
-//! Elle remplace actix-web en reprenant exactement la partie de son API
-//! que ProxyAuth utilise (`HttpRequest`, `HttpResponse`, `web::Data`,
-//! `App`, middlewares, `HttpServer`…), pour que le code métier n'ait
-//! changé que par ses `use`. Voir chaque sous-module pour les choix de
-//! comportement repris d'actix.
+//! Replaces actix-web by replicating exactly the portion of its API
+//! that ProxyAuth uses (`HttpRequest`, `HttpResponse`, `web::Data`,
+//! `App`, middlewares, `HttpServer`…), so that business code only
+//! changes its `use` statements. See each sub-module for the actix
+//! behavior choices that were carried over.
 
 pub mod app;
 pub mod body;
@@ -24,7 +24,7 @@ pub use server::HttpServer;
 
 pub use ::cookie;
 
-/// Types HTTP (crate `http` 1.x, celui d'hyper).
+/// HTTP types (crate `http` 1.x, the one hyper uses).
 pub mod http {
     pub use ::http::{Extensions, HeaderMap, Method, StatusCode, Uri, Version};
     pub mod header {
@@ -35,7 +35,7 @@ pub mod http {
     }
 }
 
-/// Équivalent de `actix_web::web`.
+/// Equivalent of `actix_web::web`.
 pub mod web {
     pub use super::app::{
         Resource, Route, delete, get, head, method, patch, post, put, resource, to,
@@ -45,7 +45,7 @@ pub mod web {
     pub use bytes::BytesMut;
 }
 
-/// Types « internes » utilisés par les middlewares.
+/// "Internal" types used by middlewares.
 pub mod dev {
     pub use super::app::{
         AppService, Middleware, Next, ServiceFuture, ServiceRequest, ServiceResponse,

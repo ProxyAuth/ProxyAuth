@@ -1,4 +1,4 @@
-//! Module interne d'encodage/décodage pour remplacer les dépendances externes
+//! Internal encoding/decoding module replacing external dependencies
 //! (base64, base32, hex, urlencoding, data-encoding)
 
 pub mod base32;

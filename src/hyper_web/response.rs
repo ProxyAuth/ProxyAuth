@@ -1,6 +1,6 @@
-//! `HttpResponse` / `HttpResponseBuilder` — même surface qu'actix pour
-//! ce que ProxyAuth en utilise, posée directement sur les types `http` 1.x
-//! qu'hyper consomme (plus de conversion `http` 0.2 ↔ 1.x).
+//! `HttpResponse` / `HttpResponseBuilder` — same surface as actix for
+//! what ProxyAuth uses, built directly on the `http` 1.x types
+//! that hyper consumes (no more `http` 0.2 ↔ 1.x conversion).
 
 use super::body::{Body, BoxError};
 use super::error::Error;
@@ -12,7 +12,7 @@ use http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use http::{StatusCode, Version};
 use serde::Serialize;
 
-// ─── Conversions vers les en-têtes ───────────────────────────────────
+// ─── Header conversions ───────────────────────────────────────────
 
 pub trait TryIntoHeaderName {
     fn try_into_header_name(self) -> Option<HeaderName>;
@@ -109,7 +109,7 @@ macro_rules! int_header_value {
 }
 int_header_value!(u16, i16, u32, i32, u64, i64, usize, isize);
 
-/// Paire (nom, valeur) acceptée par `insert_header` / `append_header`.
+/// (name, value) pair accepted by `insert_header` / `append_header`.
 pub trait TryIntoHeaderPair {
     fn try_into_pair(self) -> Option<(HeaderName, HeaderValue)>;
 }
@@ -126,7 +126,7 @@ impl TryIntoHeaderPair for ContentType {
     }
 }
 
-/// Équivalent de `actix_web::http::header::ContentType`.
+/// Equivalent of `actix_web::http::header::ContentType`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContentType(pub mime::Mime);
 

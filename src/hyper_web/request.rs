@@ -1,7 +1,7 @@
-//! `HttpRequest` : tête de requête immuable + extensions mutables,
-//! partagée à moindre coût (`Rc`) entre middlewares et handler — même
-//! modèle qu'actix, qui exécute lui aussi chaque requête sur un seul
-//! thread worker.
+//! `HttpRequest`: immutable request head + mutable extensions,
+//! shared at low cost (`Rc`) between middlewares and handler — same
+//! model as actix, which also runs each request on a single
+//! worker thread.
 
 use cookie::Cookie;
 use http::header::{self, HeaderMap};
@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 // ─── Extensions ──────────────────────────────────────────────────────
 
-/// Carte type → valeur, sans contrainte `Send`/`Clone` (contrairement à
+/// type → value map, without `Send`/`Clone` bounds (unlike
 /// `http::Extensions`).
 #[derive(Default)]
 pub struct Extensions {

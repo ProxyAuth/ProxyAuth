@@ -1,8 +1,8 @@
-//! Implémentation interne de hexadécimal pour remplacer la dépendance externe
+//! Internal hex implementation replacing the external dependency
 
 const ALPHABET: [u8; 16] = *b"0123456789abcdef";
 
-/// Encode des données en hexadécimal
+/// Encode data as hexadecimal
 pub fn encode_hex(data: &[u8]) -> String {
     let mut result = String::with_capacity(data.len() * 2);
     for &byte in data {
@@ -12,7 +12,7 @@ pub fn encode_hex(data: &[u8]) -> String {
     result
 }
 
-/// Décode une chaîne hexadécimale
+/// Decode a hexadecimal string
 pub fn decode_hex(s: &str) -> Vec<u8> {
     let s = s.trim();
     if s.len() % 2 != 0 {

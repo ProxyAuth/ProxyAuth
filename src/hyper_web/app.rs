@@ -1,18 +1,18 @@
-//! Routage et chaîne de middlewares.
+//! Routing and middleware chain.
 //!
-//! `App` reproduit le sous-ensemble d'actix dont ProxyAuth se sert :
-//! ressources à chemin exact, une route par méthode, un service par
-//! défaut, des middlewares d'application (`wrap`) et de route
-//! (`Route::wrap`, pour les limiteurs de débit).
+//! `App` replicates the subset of actix that ProxyAuth uses:
+//! exact-path resources, one route per method, a default service,
+//! application middlewares (`wrap`) and route middlewares
+//! (`Route::wrap`, for rate limiters).
 //!
-//! Sémantique conservée d'actix :
-//! * les middlewares d'application s'exécutent dans l'ordre inverse de
-//!   leur enregistrement (le dernier `wrap` est le plus extérieur) ;
-//! * la première ressource enregistrée pour un chemin l'emporte ;
-//! * un chemin connu avec une méthode non routée répond 405 (il ne
-//!   tombe PAS dans le service par défaut) ;
-//! * le chemin est comparé après « requote » (décodage des `%XX` sauf
-//!   `%`, `/`, `+`), comme le routeur d'actix.
+//! Actix semantics preserved:
+//! * application middlewares run in reverse order of
+//!   registration (the last `wrap` is the outermost) ;
+//! * the first resource registered for a path wins ;
+//! * a known path with an unrouted method responds 405 (it does
+//!   NOT fall through to the default service) ;
+//! * the path is compared after "requote" (`%XX` decoding except
+//!   `%`, `/`, `+`), like actix's router.
 
 use super::error::Error;
 use super::extract::{FromRequest, Payload};
@@ -26,7 +26,7 @@ use std::rc::Rc;
 
 // ─── ServiceRequest / ServiceResponse ────────────────────────────────
 
-/// Requête vue par un middleware : la requête + son corps non lu.
+/// Request as seen by a middleware: the request + its unread body.
 pub struct ServiceRequest {
     req: HttpRequest,
     payload: Payload,
@@ -49,7 +49,7 @@ impl ServiceRequest {
         ServiceRequest { req, payload }
     }
 
-    /// Répond sans appeler la suite de la chaîne.
+    /// Respond without calling the rest of the chain.
     pub fn into_response(self, res: HttpResponse) -> ServiceResponse {
         ServiceResponse::new(self.req, res)
     }

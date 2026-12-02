@@ -1,16 +1,16 @@
-//! Implémentation interne d'encodage URL pour remplacer la dépendance externe
+//! Internal URL encoding implementation replacing the external dependency
 
-/// Encode une chaîne pour l'utiliser dans une URL (percent-encoding)
-/// Seuls les caractères non-alphanumériques et non-sûrs sont encodés
+/// Encode a string for use in a URL (percent-encoding).
+/// Only non-alphanumeric and unsafe characters are encoded.
 pub fn encode_url(s: &str) -> String {
     let mut result = String::with_capacity(s.len());
     for byte in s.bytes() {
-        // Caractères sûrs selon RFC 3986 : ALPHA / DIGIT / "-" / "." / "_" / "~"
+        // Safe characters per RFC 3986: ALPHA / DIGIT / "-" / "." / "_" / "~"
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'~' => {
                 result.push(byte as char);
             }
-            // '.' est sûr mais on l'encode pour la compatibilité
+            // '.' is safe but we encode it for compatibility
             b'.' => {
                 result.push_str("%2E");
             }
@@ -26,7 +26,7 @@ pub fn encode_url(s: &str) -> String {
     result
 }
 
-/// Décode une chaîne URL-encodée
+/// Decode a URL-encoded string
 pub fn decode_url(s: &str) -> String {
     let mut result = String::with_capacity(s.len());
     let bytes = s.as_bytes();

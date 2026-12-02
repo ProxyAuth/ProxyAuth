@@ -1,8 +1,8 @@
-//! Corps de réponse servi par hyper.
+//! Response body served by hyper.
 //!
-//! Trois formes seulement, celles dont ProxyAuth a besoin : pas de corps
-//! (204/304, `finish()` sur HEAD…), un corps entièrement en mémoire, et un
-//! flux paresseux (réponses d'un backend relayées sans être bufferisées).
+//! Only three shapes, those ProxyAuth needs: no body
+//! (204/304, `finish()` on HEAD…), a fully in-memory body, and a
+//! lazy stream (backend responses relayed without buffering).
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
@@ -10,20 +10,20 @@ use http_body::{Frame, SizeHint};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-/// Erreur d'un flux de corps. `Send + Sync` parce que c'est ce qu'hyper
-/// exige pour pouvoir la remonter à la connexion.
+/// Body stream error. `Send + Sync` because that is what hyper
+/// requires to propagate it to the connection.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
 
 type BodyStream = Pin<Box<dyn Stream<Item = Result<Bytes, BoxError>> + 'static>>;
 
-/// Taille connue d'un corps — même sémantique que `actix_web::body::BodySize`.
+/// Known body size — same semantics as `actix_web::body::BodySize`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodySize {
-    /// Aucun corps (pas de `Content-Length` émis).
+    /// No body (no `Content-Length` emitted).
     None,
-    /// Corps de taille connue.
+    /// Body of known size.
     Sized(u64),
-    /// Taille inconnue (flux).
+    /// Unknown size (stream).
     Stream,
 }
 
@@ -38,12 +38,12 @@ enum Inner {
 }
 
 impl Body {
-    /// Pas de corps du tout.
+    /// No body at all.
     pub fn none() -> Self {
         Body { inner: Inner::None }
     }
 
-    /// Corps vide mais présent (`Content-Length: 0`).
+    /// Empty body but present (`Content-Length: 0`).
     pub fn empty() -> Self {
         Body {
             inner: Inner::Bytes(Bytes::new()),
@@ -68,7 +68,7 @@ impl Body {
         }
     }
 
-    /// Le contenu s'il est déjà entièrement en mémoire.
+    /// The content if it is already fully in memory.
     pub fn as_bytes(&self) -> Option<&Bytes> {
         match &self.inner {
             Inner::Bytes(b) => Some(b),
@@ -76,7 +76,7 @@ impl Body {
         }
     }
 
-    /// Variante d'`actix_web::body::MessageBody::try_into_bytes`.
+    /// Variant of `actix_web::body::MessageBody::try_into_bytes`.
     pub fn try_into_bytes(self) -> Result<Bytes, Self> {
         match self.inner {
             Inner::Bytes(b) => Ok(b),

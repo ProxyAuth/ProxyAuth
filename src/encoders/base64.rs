@@ -1,10 +1,10 @@
-//! Implémentation interne de base64 pour remplacer la dépendance externe
+//! Internal base64 implementation replacing the external dependency
 
 const ALPHABET: [u8; 64] = *b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const URL_SAFE_ALPHABET: [u8; 64] =
     *b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/// Encode des données en base64 standard
+/// Encode data as standard base64
 pub fn encode_base64(data: &[u8]) -> String {
     let mut result = String::with_capacity((data.len() + 2) / 3 * 4);
     let mut i = 0;
@@ -37,7 +37,7 @@ pub fn encode_base64(data: &[u8]) -> String {
     result
 }
 
-/// Décode une chaîne base64 standard
+/// Decode a standard base64 string
 pub fn decode_base64(s: &str) -> Vec<u8> {
     let s = s.trim();
     let bytes = s.as_bytes();
@@ -80,7 +80,7 @@ pub fn decode_base64(s: &str) -> Vec<u8> {
     result
 }
 
-/// Encode en base64 URL-safe (sans padding)
+/// Encode as URL-safe base64 (no padding)
 pub fn encode_base64_url_safe(data: &[u8]) -> String {
     let mut result = String::with_capacity((data.len() + 2) / 3 * 4);
     let mut i = 0;
@@ -109,7 +109,7 @@ pub fn encode_base64_url_safe(data: &[u8]) -> String {
     result
 }
 
-/// Décode une chaîne base64 URL-safe
+/// Decode a URL-safe base64 string
 pub fn decode_base64_url_safe(s: &str) -> Vec<u8> {
     let s = s.trim();
     let bytes = s.as_bytes();
