@@ -7,44 +7,44 @@
 //!       - prefix: "/socket"
 //!         target: "ws://127.0.0.1:3000"     # ou wss://, http://, https://
 //!         forward_websocket: true
-//!         required_login: true              # appliqué avant le tunnel
+//!         required_login: true              # applied before the tunnel
 //! ```
 //!
-//! Déroulé, pour une requête d'ouverture WebSocket (HTTP/1.1 `GET` avec
-//! `Upgrade: websocket`) sur une route qui l'autorise :
+//! Flow, for a WebSocket open request (HTTP/1.1 `GET` with
+//! `Upgrade: websocket`) on a route that allows it:
 //!
-//! 1. Toutes les vérifications habituelles de la route ont déjà eu lieu
-//!    (jeton, `username`/rôles, rate limit, en-têtes filtrés et
-//!    `X-User`/`X-Forwarded-*` ajoutés) : la requête envoyée au backend
-//!    est celle que le proxy aurait envoyée, plus `Connection: Upgrade`
-//!    et `Upgrade: websocket`.
-//! 2. ProxyAuth ouvre sa propre connexion vers la cible (TLS pour
-//!    `wss://`/`https://`) et y joue la poignée de main WebSocket.
-//! 3. Si le backend accepte (`101 Switching Protocols`), ProxyAuth
-//!    répond `101` au client avec les en-têtes du backend
-//!    (`Sec-WebSocket-Accept`, sous-protocole, extensions), puis relaie
-//!    les octets dans les deux sens jusqu'à la fermeture d'un côté.
-//!    Sinon, la réponse du backend est renvoyée telle quelle.
+//! 1. All the usual route checks have already happened
+//!    (token, `username`/roles, rate limit, filtered headers and
+//!    added `X-User`/`X-Forwarded-*`): the request sent to the backend
+//!    is the one the proxy would have sent, plus `Connection: Upgrade`
+//!    and `Upgrade: websocket`.
+//! 2. ProxyAuth opens its own connection to the target (TLS for
+//!    `wss://`/`https://`) and performs the WebSocket handshake there.
+//! 3. If the backend accepts (`101 Switching Protocols`), ProxyAuth
+//!    replies `101` to the client with the backend's headers
+//!    (`Sec-WebSocket-Accept`, subprotocol, extensions), then relays
+//!    bytes in both directions until one side closes.
+//!    Otherwise, the backend's response is returned as-is.
 //!
-//! Les trames ne sont pas décodées : le tunnel est transparent (texte,
-//! binaire, ping/pong, compression `permessage-deflate` négociée de bout
-//! en bout).
+//! Frames are not decoded: the tunnel is transparent (text,
+//! binary, ping/pong, end-to-end negotiated `permessage-deflate`
+//! compression).
 //!
 //! # HTTP/2 (RFC 8441)
 //!
-//! Le serveur annonce le CONNECT étendu (`SETTINGS_ENABLE_CONNECT_PROTOCOL`).
-//! Un client HTTP/2 ouvre alors sa WebSocket comme un flux de la
-//! connexion existante : `CONNECT` avec `:protocol: websocket`, sans
-//! `Upgrade` ni `Sec-WebSocket-Key`. ProxyAuth fait la même poignée de
-//! main HTTP/1.1 vers le backend (en générant la clé et en vérifiant le
-//! `Sec-WebSocket-Accept` du backend), répond `200` au client et relaie
-//! les octets entre le flux HTTP/2 et la connexion du backend. Le backend
-//! n'a donc rien de particulier à gérer. Un vhost en `protocol: h2`
-//! accepte ainsi les WebSocket.
+//! The server advertises extended CONNECT (`SETTINGS_ENABLE_CONNECT_PROTOCOL`).
+//! An HTTP/2 client then opens its WebSocket as a stream of the
+//! existing connection: `CONNECT` with `:protocol: websocket`, without
+//! `Upgrade` or `Sec-WebSocket-Key`. ProxyAuth performs the same HTTP/1.1
+//! handshake toward the backend (generating the key and verifying the
+//! backend's `Sec-WebSocket-Accept`), replies `200` to the client and
+//! relays bytes between the HTTP/2 stream and the backend connection.
+//! The backend has nothing special to handle. A vhost in `protocol: h2`
+//! thus accepts WebSockets.
 //!
-//! Limites : la cible principale `target` seulement (pas de
-//! `backends:`) ; pas de proxy sortant. Le jeton est vérifié à l'ouverture : une connexion déjà
-//! ouverte n'est pas coupée à son expiration.
+//! Limits: only the main `target` (no `backends:`); no outbound proxy.
+//! The token is checked at open time: an already-open connection is not
+//! cut at its expiry.
 
 use crate::hyper_web::http::header::{self, HeaderMap, HeaderValue};
 use crate::hyper_web::http::{Method, StatusCode, Version};
@@ -58,12 +58,12 @@ use tracing::{debug, warn};
 
 use crate::hyper_web::server::{ClientUpgrade, ConnectProtocol};
 
-/// Comment le client a ouvert sa WebSocket.
+/// How the client opened its WebSocket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WsMode {
     /// HTTP/1.1 `GET` + `Upgrade: websocket` (RFC 6455).
     Http1,
-    /// HTTP/2 CONNECT étendu avec `:protocol: websocket` (RFC 8441).
+    /// HTTP/2 extended CONNECT with `:protocol: websocket` (RFC 8441).
     Http2,
 }
 
@@ -116,7 +116,7 @@ pub fn websocket_request(req: &HttpRequest) -> Option<WsMode> {
     is_ws_connect.then_some(WsMode::Http2)
 }
 
-/// `ws://` → `http://`, `wss://` → `https://` ; sans schéma → `http://`.
+/// `ws://` → `http://`, `wss://` → `https://`; no scheme → `http://`.
 pub fn normalize_target_url(s: String) -> String {
     if let Some(rest) = s.strip_prefix("ws://") {
         format!("http://{rest}")
@@ -136,7 +136,7 @@ fn plain(status: StatusCode, body: &'static str) -> HttpResponse {
 }
 
 thread_local! {
-    /// Un connecteur (racines de confiance chargées une fois) par worker.
+    /// One connector (trust roots loaded once) per worker.
     static CONNECTOR: hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector> = {
         let mut http = hyper_util::client::legacy::connect::HttpConnector::new();
         http.enforce_http(false);
@@ -145,14 +145,14 @@ thread_local! {
             .with_native_roots()
             .expect("Failed to load native roots")
             .https_or_http()
-            // HTTP/1.1 seulement : l'upgrade WebSocket n'existe qu'en h1.
+            // HTTP/1.1 only: the WebSocket upgrade exists only in h1.
             .enable_http1()
             .wrap_connector(http)
     };
 }
 
-/// Ouvre le tunnel. `request_builder` est la requête déjà préparée par
-/// le proxy pour `full_url` (en-têtes filtrés, identité injectée).
+/// Opens the tunnel. `request_builder` is the request already prepared by
+/// the proxy for `full_url` (filtered headers, identity injected).
 pub async fn tunnel(
     req: &HttpRequest,
     mode: WsMode,
@@ -162,7 +162,7 @@ pub async fn tunnel(
     ip: &str,
 ) -> HttpResponse {
     let Some(client_upgrade) = req.extensions_mut().remove::<ClientUpgrade>() else {
-        // Requête arrivée sur une connexion sans upgrade possible (HTTP/2).
+        // Request arrived on a connection with no possible upgrade (HTTP/2).
         return plain(StatusCode::BAD_REQUEST, "WebSocket requires HTTP/1.1");
     };
 
@@ -171,14 +171,14 @@ pub async fn tunnel(
         Err(_) => return plain(StatusCode::BAD_GATEWAY, "502 Bad Gateway"),
     };
 
-    // Requête vers le backend : chemin relatif, plus les deux en-têtes
-    // d'upgrade que le filtrage hop-by-hop a (à juste titre) retirés.
+    // Request toward the backend: relative path, plus the two upgrade
+    // headers that hop-by-hop filtering (rightly) removed.
     let path = uri
         .path_and_query()
         .map(|p| p.as_str().to_string())
         .unwrap_or_else(|| "/".to_string());
-    // Vers le backend, toujours la poignée de main HTTP/1.1 : un client
-    // HTTP/2 arrive en CONNECT, sans clé — ProxyAuth en génère une.
+    // Toward the backend, always the HTTP/1.1 handshake: an HTTP/2
+    // client arrives as CONNECT, without a key — ProxyAuth generates one.
     let ws_key = match mode {
         WsMode::Http1 => None,
         WsMode::Http2 => Some(random_key()),
@@ -251,7 +251,7 @@ pub async fn tunnel(
         }
     };
 
-    // Refus du backend (401, 403, 426…) : relayé tel quel.
+    // Backend refusal (401, 403, 426…): relayed as-is.
     if backend_resp.status() != hyper::StatusCode::SWITCHING_PROTOCOLS {
         let status = backend_resp.status();
         let headers = backend_resp.headers().clone();
@@ -271,9 +271,9 @@ pub async fn tunnel(
     let backend_upgrade = hyper::upgrade::on(&mut backend_resp);
 
     let res = match mode {
-        // 101 pour le client, avec la poignée de main du backend
+        // 101 to the client, with the backend's handshake
         // (Sec-WebSocket-Accept / -Protocol / -Extensions, Upgrade,
-        // Connection) : le client a fourni la clé, le backend y a répondu.
+        // Connection): the client provided the key, the backend answered it.
         WsMode::Http1 => {
             let mut res = HttpResponse::new(StatusCode::SWITCHING_PROTOCOLS);
             for (k, v) in backend_resp.headers().iter() {
@@ -281,11 +281,11 @@ pub async fn tunnel(
             }
             res
         }
-        // 200 pour le client HTTP/2 (RFC 8441 §5), après avoir vérifié que
-        // le backend a bien accepté *notre* clé. Seuls le sous-protocole et
-        // les extensions négociés sont transmis : les en-têtes propres à
-        // la connexion n'existent pas en HTTP/2, et un CONNECT réussi ne
-        // doit porter ni corps ni Content-Length.
+        // 200 to the HTTP/2 client (RFC 8441 §5), after verifying that
+        // the backend accepted *our* key. Only the negotiated subprotocol
+        // and extensions are forwarded: connection-specific headers do not
+        // exist in HTTP/2, and a successful CONNECT must carry neither
+        // body nor Content-Length.
         WsMode::Http2 => {
             let expected = ws_key.as_deref().map(accept_for);
             let got = backend_resp

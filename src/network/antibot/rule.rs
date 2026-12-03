@@ -11,14 +11,14 @@ pub struct Rule {
     pub nofiltered: Vec<crate::network::ipnet::IpNet>,
     pub traffic: Arc<Traffic>,
     pub page: Arc<Page>,
-    /// Fin de l'activation déclenchée par le seuil (secondes Unix).
+    /// End of the threshold-triggered activation (Unix seconds).
     pub active_until: std::sync::atomic::AtomicU64,
     pub detector: Arc<Detector>,
-    /// Première page de défi servie à chaque navigateur (adresse +
-    /// empreinte du User-Agent), dans la fenêtre de 30 minutes.
+    /// First challenge page served to each browser (address +
+    /// User-Agent fingerprint), within the 30-minute window.
     pub challenged: dashmap::DashMap<(IpAddr, [u8; 8]), u64>,
-    /// La vérification par nom d'hôte est-elle coupée (pour journaliser
-    /// le changement d'état une seule fois) ?
+    /// Is the hostname check disabled (so the state change is logged
+    /// only once)?
     pub hostname_off: std::sync::atomic::AtomicBool,
     /// `gpu_check.on_software` et ses paliers.
     pub software: Option<Arc<SoftwareGuard>>,
@@ -27,26 +27,25 @@ pub struct Rule {
 }
 
 impl Rule {
-    /// Une page de défi a-t-elle déjà été servie à cette adresse dans les
-    /// 30 dernières minutes (durée de vie d'un challenge) ? Enregistre
-    /// celle-ci.
+    /// Has a challenge page already been served to this address in the
+    /// last 30 minutes (a challenge's lifetime)? Records it.
     pub fn challenged_recently(&self, ip: IpAddr, ua: &str, sec: u64) -> bool {
         let window = CHALLENGE_MAX_AGE_MS / 1000;
         if self.challenged.len() > 100_000 {
             self.challenged
                 .retain(|_, t| sec.saturating_sub(*t) < window);
         }
-        // Par navigateur (adresse + User-Agent) : plusieurs personnes
-        // derrière une même adresse ne se comptent pas les unes les autres.
+        // Per browser (address + User-Agent): multiple people behind the
+        // same address do not count against each other.
         let key = (
             ip,
             blake3::hash(ua.as_bytes()).as_bytes()[..8]
                 .try_into()
                 .unwrap_or([0; 8]),
         );
-        // Délai de grâce : le temps d'attendre et de calculer, plus les
-        // pages ouvertes en même temps. Seule une nouvelle demande après ce
-        // délai, sans avoir résolu entre-temps, est suspecte.
+        // Grace period: the time to wait and compute, plus pages opened
+        // at the same time. Only a new request after this delay, without
+        // having solved in between, is suspicious.
         let grace = self.cfg.max_start.max(self.cfg.min_start).max(0.0) as u64 + 30;
         match self.challenged.get(&key).map(|t| *t) {
             Some(first) if sec.saturating_sub(first) < window => sec.saturating_sub(first) > grace,
@@ -57,8 +56,8 @@ impl Rule {
         }
     }
 
-    /// L'anti-bot défie-t-il en ce moment ? Toujours sans seuil ; avec un
-    /// seuil, dès qu'il est atteint et pendant `hold` secondes ensuite.
+    /// Is the anti-bot challenging right now? Always without a threshold;
+    /// with a threshold, as soon as it is reached and for `hold` seconds after.
     pub fn active(&self, sec: u64) -> bool {
         use std::sync::atomic::Ordering;
         let Some(threshold) = self.cfg.request else {
@@ -80,8 +79,8 @@ impl Rule {
         self.active_until.load(Ordering::Relaxed) > sec
     }
 
-    /// Cœurs du visiteur à utiliser : ceux du dernier palier atteint qui en
-    /// fixe, sinon `client_cores`.
+    /// Visitor cores to use: those of the last reached level that sets
+    /// them, otherwise `client_cores`.
     pub fn client_cores(&self, sec: u64) -> CoreUsage {
         self.cfg
             .load_levels
@@ -92,9 +91,8 @@ impl Rule {
             .unwrap_or(self.cfg.client_cores)
     }
 
-    /// La vérification par nom d'hôte est-elle active ? Coupée tant que le
-    /// trafic dépasse `hostname_check_limit` ; le journal note chaque
-    /// passage de l'un à l'autre.
+    /// Is the hostname check active? Disabled while traffic exceeds
+    /// `hostname_check_limit`; the log records each transition.
     pub fn hostname_check_enabled(&self, sec: u64) -> bool {
         use std::sync::atomic::Ordering;
         let Some(limit) = &self.cfg.hostname_check_limit else {
@@ -123,7 +121,7 @@ impl Rule {
         !over
     }
 
-    /// Le palier est-il atteint, d'après le trafic qu'il compte ?
+    /// Is the level reached, according to the traffic it counts?
     fn level_reached(&self, level: &LoadLevel, sec: u64) -> bool {
         let traffic = match (level.count, level.scope) {
             (LevelCount::Requests, LoadScope::Vhost) => &*self.traffic,
@@ -137,7 +135,7 @@ impl Rule {
         traffic.count(sec, level.period) >= level.request
     }
 
-    /// Les contrôles de la page, durcis pendant un verrouillage.
+    /// Page controls, tightened during a lockdown.
     pub fn flags_at(&self, sec: u64) -> u8 {
         let lock = |r| self.lockdown.as_ref().is_some_and(|l| l.refuses(sec, r));
         (if self.cfg.webgl || lock(LockdownRule::NoWebgl) || lock(LockdownRule::SoftwareRenderer) {
@@ -159,10 +157,10 @@ impl Rule {
         })
     }
 
-    /// Paramètres tirés pour un visiteur : difficulté (relevée par les
-    /// paliers de charge), algorithme et délai de démarrage en ms.
-    /// Âge maximal d'un laissez-passer en ce moment : le plus court des
-    /// paliers atteints, sinon `cookie_ttl`.
+    /// Parameters drawn for a visitor: difficulty (raised by load levels),
+    /// algorithm and start delay in ms.
+    /// Maximum age of a pass right now: the shortest among reached levels,
+    /// otherwise `cookie_ttl`.
     pub fn pass_max_age(&self, sec: u64) -> u64 {
         self.cfg
             .load_levels
@@ -410,11 +408,11 @@ pub fn validate(cfg: &AntiBotConfig, place: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Valide et compile les blocs `antibot:` ; `Err` arrête le démarrage.
+/// Validates and compiles the `antibot:` blocks; `Err` stops startup.
 pub fn init(routes: &[RouteRule], secret: &str) -> Result<Vec<String>, String> {
     let mut by_route = Vec::with_capacity(routes.len());
     let mut summary = Vec::new();
-    // Une règle (et un compteur de trafic) par vhost et configuration.
+    // One rule (and one traffic counter) per vhost and configuration.
     let mut shared: std::collections::HashMap<String, Arc<Rule>> = std::collections::HashMap::new();
     let mut writers: std::collections::HashMap<String, std::sync::mpsc::Sender<String>> =
         std::collections::HashMap::new();
@@ -486,7 +484,7 @@ pub fn init(routes: &[RouteRule], secret: &str) -> Result<Vec<String>, String> {
             .max()
             .unwrap_or(cfg.difficulty);
         if max_d >= 9 {
-            // ~20 millions de SHA-256 par seconde sur un PC à 8 cœurs.
+            // ~20 million SHA-256 per second on an 8-core PC.
             let secs = expected_hashes(max_d) / 20_000_000.0;
             let human = if secs < 3600.0 * 24.0 {
                 format!("{:.0} minutes", secs / 60.0)
@@ -550,7 +548,7 @@ pub fn init(routes: &[RouteRule], secret: &str) -> Result<Vec<String>, String> {
                 .unwrap_or_default()
         ));
         if let Some(path) = &cfg.detection_log {
-            // Le dossier doit exister ; le fichier, lui, est créé au besoin.
+            // The directory must exist; the file is created on demand.
             let dir = std::path::Path::new(path)
                 .parent()
                 .filter(|d| !d.as_os_str().is_empty());
@@ -601,7 +599,7 @@ pub fn init(routes: &[RouteRule], secret: &str) -> Result<Vec<String>, String> {
         shared.insert(scope, rule.clone());
         by_route.push(Some(rule));
     }
-    // Bannissements gardés d'un démarrage à l'autre (`ban.store`).
+    // Bans kept across restarts (`ban.store`).
     let mut stores: Vec<String> = detectors
         .iter()
         .filter_map(|d| d.ban.as_ref().and_then(|b| b.store.clone()))
@@ -627,8 +625,8 @@ pub fn init(routes: &[RouteRule], secret: &str) -> Result<Vec<String>, String> {
             .name("antibot-export".into())
             .spawn(|| {
                 loop {
-                    // Une IP bannie apparaît dans les 5 s ; un bannissement expiré
-                    // ou levé en sort de même.
+                    // A banned IP appears within 5 s; an expired or lifted
+                    // ban disappears the same way.
                     std::thread::sleep(Duration::from_secs(5));
                     write_exports();
                 }
@@ -714,7 +712,7 @@ pub fn user_agent(req: &ServiceRequest) -> String {
         .to_string()
 }
 
-/// Le challenge : MAC de tous ses paramètres et du client.
+/// The challenge: MAC of all its parameters and the client.
 #[allow(clippy::too_many_arguments)]
 pub fn challenge_for(
     key: &[u8; 32],
@@ -736,7 +734,7 @@ pub fn challenge_for(
     )
 }
 
-/// Le hash commence-t-il par `difficulty` zéros hexadécimaux ?
+/// Does the hash start with `difficulty` hex zeros?
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn meets_difficulty(hash: &[u8], difficulty: u8) -> bool {
     let full = usize::from(difficulty / 2);
@@ -745,9 +743,9 @@ pub fn meets_difficulty(hash: &[u8], difficulty: u8) -> bool {
         && (difficulty % 2 == 0 || hash[full] >> 4 == 0)
 }
 
-/// Les 12 octets que le rendu WebGL doit produire pour ce challenge : le
-/// shader calcule `(octet × 7 + décalage) mod 256` pour quatre triplets
-/// d'octets du challenge (voir le fragment shader de la page).
+/// The 12 bytes the WebGL render must produce for this challenge: the
+/// shader computes `(byte × 7 + offset) mod 256` for four byte triplets
+/// of the challenge (see the page's fragment shader).
 pub fn expected_webgl(challenge: &str) -> Option<String> {
     let bytes = crate::encoders::hex::decode_hex(challenge.get(..24)?);
     let mut out = Vec::with_capacity(12);
@@ -775,8 +773,8 @@ pub fn software_renderer(r: &str) -> bool {
     .any(|s| r.contains(s))
 }
 
-/// `émission.expiration.MAC` : l'heure d'émission permet de redéfier,
-/// sous charge, les laissez-passer plus anciens que le palier le permet.
+/// `issued.expiration.MAC`: the issue time allows re-challenging,
+/// under load, passes older than the level allows.
 pub fn pass_cookie(key: &[u8; 32], issued: u64, expires: u64, ua: &str) -> String {
     format!(
         "{issued}.{expires}.{}",
@@ -784,7 +782,7 @@ pub fn pass_cookie(key: &[u8; 32], issued: u64, expires: u64, ua: &str) -> Strin
     )
 }
 
-/// Heure d'émission du laissez-passer s'il est valide pour ce navigateur.
+/// Issue time of the pass if it is valid for this browser.
 pub fn pass_issued(key: &[u8; 32], value: &str, ua: &str) -> Option<u64> {
     match pass_state(key, value, ua) {
         PassState::Valid(issued) => Some(issued),
@@ -792,19 +790,19 @@ pub fn pass_issued(key: &[u8; 32], value: &str, ua: &str) -> Option<u64> {
     }
 }
 
-/// État d'un cookie de laissez-passer présenté.
+/// State of a presented pass cookie.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PassState {
-    /// Signature correcte et pas expiré : émis à cette date.
+    /// Correct signature and not expired: issued at this time.
     Valid(u64),
-    /// Signature correcte mais expiré : un visiteur dont le laissez-passer
-    /// est simplement arrivé à échéance — pas une détection.
+    /// Correct signature but expired: a visitor whose pass simply reached
+    /// its expiry — not a detection.
     Expired,
-    /// Format inconnu (ancienne version de ProxyAuth, cookie tronqué) — pas
-    /// une détection non plus.
+    /// Unknown format (older ProxyAuth version, truncated cookie) — also
+    /// not a detection.
     Malformed,
-    /// Bien formé mais signature fausse : falsifié, ou copié d'un autre
-    /// navigateur. Seul cas suspect.
+    /// Well-formed but wrong signature: forged, or copied from another
+    /// browser. Only suspicious case.
     Forged,
 }
 
@@ -829,8 +827,8 @@ pub fn pass_state(key: &[u8; 32], value: &str, ua: &str) -> PassState {
     }
 }
 
-// La fonction `pass_is_valid` a été déplacée dans tests/helpers/antibot.rs
-// car elle n'est utilisée que par les tests.
+// The `pass_is_valid` function was moved to tests/helpers/antibot.rs
+// because it is only used by tests.
 
 pub fn safe_redirect(target: &str) -> String {
     if target.starts_with('/')
@@ -851,7 +849,7 @@ pub fn query_param(query: &str, name: &str) -> Option<String> {
     })
 }
 
-/// Décodage `application/x-www-form-urlencoded` (`+` et `%XX`).
+/// `application/x-www-form-urlencoded` decoding (`+` and `%XX`).
 pub fn percent_decode(v: &str) -> String {
     let bytes = v.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());

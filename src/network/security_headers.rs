@@ -1,39 +1,39 @@
-//! En-têtes de sécurité automatiques (`"discovery-csp": "auto"`).
+//! Automatic security headers (`"discovery-csp": "auto"`).
 //!
 //! ```json
 //! { "discovery-csp": "auto" }
 //! ```
 //!
-//! Avec `auto`, ProxyAuth ajoute à chaque réponse servie **en HTTPS** un
-//! socle d'en-têtes qui protègent n'importe quel site sans le casser :
+//! With `auto`, ProxyAuth adds to every response served **over HTTPS** a
+//! baseline of headers that protect any site without breaking it:
 //!
-//! | En-tête | Valeur | Contre |
+//! | Header | Value | Protects against |
 //! |---|---|---|
-//! | `Content-Security-Policy` | `frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; upgrade-insecure-requests` | clickjacking, injection de `<base>`, plugins, formulaires détournés, contenu mixte |
-//! | `X-Frame-Options` | `SAMEORIGIN` | clickjacking (anciens navigateurs) |
-//! | `X-Content-Type-Options` | `nosniff` | XSS par détournement du type MIME |
-//! | `Referrer-Policy` | `strict-origin-when-cross-origin` | fuite d'URL (jetons, chemins) vers d'autres sites |
-//! | `Strict-Transport-Security` | `max-age=31536000` | retour forcé en HTTP, cookies interceptés |
-//! | `Cross-Origin-Opener-Policy` | `same-origin-allow-popups` | attaques entre fenêtres (tabnabbing, XS-Leaks) |
-//! | `X-XSS-Protection` | `0` | désactive le filtre XSS des anciens navigateurs, lui-même exploitable |
+//! | `Content-Security-Policy` | `frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; upgrade-insecure-requests` | clickjacking, `<base>` injection, plugins, form hijacking, mixed content |
+//! | `X-Frame-Options` | `SAMEORIGIN` | clickjacking (older browsers) |
+//! | `X-Content-Type-Options` | `nosniff` | XSS via MIME type sniffing |
+//! | `Referrer-Policy` | `strict-origin-when-cross-origin` | URL leakage (tokens, paths) to other sites |
+//! | `Strict-Transport-Security` | `max-age=31536000` | forced downgrade to HTTP, intercepted cookies |
+//! | `Cross-Origin-Opener-Policy` | `same-origin-allow-popups` | cross-window attacks (tabnabbing, XS-Leaks) |
+//! | `X-XSS-Protection` | `0` | disables the XSS filter of older browsers, itself exploitable |
 //!
-//! La politique CSP ne restreint volontairement **ni les scripts ni les
-//! styles** (`script-src`, `style-src`…) : ce sont eux qui cassent les
-//! applications existantes (scripts inline, CDN). Elle verrouille ce qui
-//! ne sert à aucun site légitime : être encadré par un autre site, changer
-//! la base des URL, charger des plugins, envoyer un formulaire ailleurs.
+//! The CSP policy intentionally does **not restrict scripts or styles**
+//! (`script-src`, `style-src`…): those are what break existing
+//! applications (inline scripts, CDN). It locks down what serves no
+//! legitimate site: being framed by another site, changing the URL base,
+//! loading plugins, sending a form elsewhere.
 //!
-//! Règles :
-//! * **HTTPS seulement** : rien n'est ajouté sur une connexion en clair
-//!   (HSTS n'y a pas de sens, et un site en HTTP n'est pas encore à
-//!   protéger de cette façon).
-//! * **Le backend garde la main** : un en-tête que la réponse porte déjà
-//!   n'est jamais remplacé ni doublé. Une application qui envoie sa
-//!   propre CSP (par exemple pour autoriser un partenaire à l'encadrer)
-//!   n'est pas touchée, et si cette CSP règle `frame-ancestors`, aucun
-//!   `X-Frame-Options` n'est ajouté pour la contredire.
-//! * Un vhost peut se désactiver (`discovery-csp: off` dans routes.yml),
-//!   ou l'activer seul quand config.json ne le fait pas.
+//! Rules:
+//! * **HTTPS only**: nothing is added on a plain connection
+//!   (HSTS has no meaning there, and an HTTP site is not yet meant to be
+//!   protected this way).
+//! * **The backend keeps control**: a header the response already carries
+//!   is never replaced or duplicated. An application that sends its own
+//!   CSP (for example to allow a partner to frame it) is not touched, and
+//!   if that CSP sets `frame-ancestors`, no `X-Frame-Options` is added to
+//!   contradict it.
+//! * A vhost can disable itself (`discovery-csp: off` in routes.yml),
+//!   or enable it alone when config.json does not.
 
 use crate::AppState;
 use crate::hyper_web::dev::{Middleware, Next, ServiceFuture, ServiceRequest};
@@ -42,18 +42,18 @@ use crate::hyper_web::web;
 use crate::network::proxy::{find_vhost_route, request_host};
 use serde::{Deserialize, Serialize};
 
-/// Valeur de `discovery-csp`.
+/// Value of `discovery-csp`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DiscoveryCsp {
-    /// Socle d'en-têtes de sécurité sur toutes les réponses HTTPS.
+    /// Baseline security headers on all HTTPS responses.
     Auto,
-    /// Rien n'est ajouté (défaut).
+    /// Nothing is added (default).
     #[default]
     Off,
 }
 
-/// Le socle appliqué par `auto`.
+/// The baseline applied by `auto`.
 pub const BASELINE_CSP: &str = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; upgrade-insecure-requests";
 
 fn baseline() -> [(HeaderName, HeaderValue); 7] {
@@ -86,12 +86,12 @@ fn baseline() -> [(HeaderName, HeaderValue); 7] {
     ]
 }
 
-/// Ajoute à `headers` les en-têtes du socle qui n'y sont pas déjà.
-/// Renvoie le nombre d'en-têtes ajoutés.
+/// Adds the baseline headers to `headers` that are not already present.
+/// Returns the number of headers added.
 pub fn apply_baseline(headers: &mut HeaderMap) -> usize {
-    // L'application règle elle-même qui peut l'encadrer (`frame-ancestors`
-    // dans sa CSP) : ne pas y ajouter un X-Frame-Options qui la
-    // contredirait sur les anciens navigateurs.
+    // The application itself sets who can frame it (`frame-ancestors`
+    // in its CSP): do not add an X-Frame-Options that would contradict it
+    // on older browsers.
     let app_sets_framing = headers
         .get_all(header::CONTENT_SECURITY_POLICY)
         .iter()
@@ -107,8 +107,8 @@ pub fn apply_baseline(headers: &mut HeaderMap) -> usize {
         if name == header::X_FRAME_OPTIONS && app_sets_framing {
             continue;
         }
-        // `Content-Security-Policy-Report-Only` posé par l'application :
-        // elle est en train de régler sa propre CSP, on la laisse faire.
+        // `Content-Security-Policy-Report-Only` set by the application:
+        // it is in the process of setting its own CSP, let it do so.
         if name == header::CONTENT_SECURITY_POLICY
             && headers.contains_key(header::CONTENT_SECURITY_POLICY_REPORT_ONLY)
         {
@@ -122,7 +122,7 @@ pub fn apply_baseline(headers: &mut HeaderMap) -> usize {
     added
 }
 
-/// Réglage effectif pour une requête : celui du vhost, sinon config.json.
+/// Effective setting for a request: the vhost's, otherwise config.json.
 pub fn mode_for(state: &AppState, host: Option<&str>) -> DiscoveryCsp {
     find_vhost_route(host, &state.routes.routes)
         .and_then(|r| r.discovery_csp)
@@ -130,14 +130,14 @@ pub fn mode_for(state: &AppState, host: Option<&str>) -> DiscoveryCsp {
         .unwrap_or_default()
 }
 
-/// Middleware, à enregistrer avec `App::wrap`.
+/// Middleware, to register with `App::wrap`.
 pub struct SecurityHeaders {
     pub state: web::Data<AppState>,
 }
 
 impl Middleware for SecurityHeaders {
     fn call(&self, req: ServiceRequest, next: Next) -> ServiceFuture {
-        // HTTPS seulement : la connexion elle-même est en TLS.
+        // HTTPS only: the connection itself is TLS.
         if !req.app_config().secure() {
             return next.call(req);
         }

@@ -74,9 +74,9 @@ impl Middleware for AntiBot {
         let Some(rule) = resolve(reg, &self.state.routes.routes, &path, host.as_deref()) else {
             return next.call(req);
         };
-        // Le trafic du vhost, pour le seuil et `load_levels` : toutes les
-        // requêtes comptent, défiées ou non — une attaque bloquée par le
-        // défi maintient donc le seuil atteint.
+        // Vhost traffic, for the threshold and `load_levels`: all
+        // requests count, challenged or not — an attack blocked by the
+        // challenge keeps the threshold reached.
         let sec = now_ms() / 1000;
         rule.traffic.record(sec);
         if path.starts_with("/.well-known/acme-challenge/") {
@@ -94,16 +94,16 @@ impl Middleware for AntiBot {
             bypass("address in ip_nofiltered");
             return next.call(req);
         }
-        // Une adresse bannie est bloquée sur tout le vhost, que le défi
-        // soit actif ou non.
+        // A banned address is blocked across the whole vhost, whether the
+        // challenge is active or not.
         if let Some(until) = ip.and_then(|ip| rule.detector.banned_until(ip, sec)) {
             let lang = rule.cfg.language;
             return Box::pin(
                 async move { Ok(req.into_response(banned_response(until - sec, lang))) },
             );
         }
-        // Verrouillage : réévalué à chaque requête d'après le trafic compté ;
-        // tant qu'il dure, l'anti-bot est actif quel que soit son seuil.
+        // Lockdown: re-evaluated on every request based on counted traffic;
+        // while it lasts, the anti-bot is active regardless of its threshold.
         let lockdown = rule.lockdown.as_ref().map(|l| {
             l.update(sec, &rule.traffic, rule.software.as_ref().map(|g| &g.seen));
             l
@@ -147,24 +147,23 @@ impl Middleware for AntiBot {
             bypass("User-Agent is not a browser (only_browsers)");
             return next.call(req);
         }
-        // Laissez-passer valide, et pas plus ancien que ce que le palier de
-        // charge actuel admet.
+        // Valid pass, and not older than the current load level allows.
         if req
             .cookie(COOKIE)
             .and_then(|c| pass_issued(&reg.key, c.value(), &ua))
             .is_some_and(|issued| {
                 sec.saturating_sub(issued) <= rule.pass_max_age(sec)
-                    // Verrouillage : seuls les laissez-passer obtenus depuis.
+                    // Lockdown: only passes obtained since.
                     && !(locked(LockdownRule::OldPasses)
                         && lockdown.is_some_and(|l| issued <= l.started.load(std::sync::atomic::Ordering::Relaxed)))
             })
         {
             return next.call(req);
         }
-        // Robots identifiés par leur nom d'hôte (DNS inverse confirmé) :
-        // résolution seulement maintenant, quand le client allait être
-        // défié — jamais pour les requêtes qui passent déjà.
-        // Coupée au-delà de `hostname_check_limit` : plus de DNS du tout.
+        // Robots identified by hostname (reverse DNS confirmed):
+        // resolution only now, when the client was about to be
+        // challenged — never for requests that already pass.
+        // Disabled beyond `hostname_check_limit`: no DNS at all.
         if !rule.cfg.hostname_nofiltered.is_empty()
             && rule.hostname_check_enabled(sec)
             && !locked(LockdownRule::Crawlers)
@@ -198,7 +197,7 @@ impl Middleware for AntiBot {
     }
 }
 
-/// Défi (GET/HEAD) ou refus (autres méthodes), avec les détections.
+/// Challenge (GET/HEAD) or refusal (other methods), with detections.
 #[allow(clippy::too_many_arguments)]
 fn challenge_or_refuse(
     reg: &'static Registry,
@@ -217,22 +216,21 @@ fn challenge_or_refuse(
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
     };
-    // Requête d'arrière-plan d'une page déjà ouverte (fetch, XHR, image…)
-    // par un vrai navigateur : ses en-têtes `Sec-Fetch-*` le disent. Elle
-    // reçoit un 403 sans page de défi — qu'en ferait un script ? — et
-    // **sans détection** : c'est typiquement un onglet ouvert avant que le
-    // laissez-passer n'expire (une page Forgejo qui interroge le serveur
-    // toutes les dix secondes), pas un robot.
+    // Background request from an already-open page (fetch, XHR, image…)
+    // by a real browser: its `Sec-Fetch-*` headers say so. It gets a 403
+    // without a challenge page — what would a script do with it? — and
+    // **without detection**: this is typically a tab opened before the
+    // pass expired (a Forgejo page polling the server every ten seconds),
+    // not a robot.
     let fetch_mode = h("sec-fetch-mode");
     let same_site = matches!(h("sec-fetch-site"), "same-origin" | "same-site");
     let background = !fetch_mode.is_empty() && fetch_mode != "navigate";
     let cookie = req.cookie(COOKIE);
     let state = cookie.as_ref().map(|c| pass_state(&reg.key, c.value(), ua));
     if state == Some(PassState::Forged) {
-        // Journalisé, mais pas compté pour le bannissement : une mise à
-        // jour du navigateur change son User-Agent et invalide ainsi un
-        // laissez-passer authentique. Un faux cookie ne donne de toute façon
-        // aucun accès.
+        // Logged, but not counted for banning: a browser update changes
+        // its User-Agent and thus invalidates an authentic pass. A forged
+        // cookie gives no access anyway.
         rule.detector.note(
             host_s,
             ip,
@@ -243,9 +241,9 @@ fn challenge_or_refuse(
     }
 
     if background || (method != hyper::Method::GET && method != hyper::Method::HEAD) {
-        // Une navigation non-GET (formulaire envoyé sans jamais être passé
-        // par la vérification) reste une détection, sauf si elle vient
-        // d'une page du site ouverte avant expiration du laissez-passer.
+        // A non-GET navigation (form submitted without ever going through
+        // the check) remains a detection, unless it comes from a site page
+        // opened before the pass expired.
         let browser_background = background || same_site;
         if !browser_background {
             rule.detector.detect(
@@ -263,10 +261,9 @@ fn challenge_or_refuse(
             .body(r#"{"error":"antibot_challenge_required","message":"Reload the page to pass the browser check again."}"#);
     }
 
-    // Navigation : la page de défi. Ne compte comme détection que le
-    // navigateur qui la redemande après le délai de grâce sans l'avoir
-    // résolue — pas un laissez-passer expiré, ni des onglets ouverts en
-    // même temps.
+    // Navigation: the challenge page. Only counts as a detection the
+    // browser that re-requests it after the grace period without having
+    // solved it — not an expired pass, nor tabs opened at the same time.
     if state.is_none() && ip.is_some_and(|ip| rule.challenged_recently(ip, ua, sec)) {
         rule.detector.detect(
             sec,
@@ -296,13 +293,13 @@ fn verify_pass(
     let ip_addr = client_ip(req.request(), &state.config);
     let ip = ip_addr.map(|i| i.to_string()).unwrap_or_default();
     let ua = user_agent(req);
-    // La solution arrive chiffrée avec la clé de cette vérification ; une
-    // fois déchiffrée, elle se lit comme une chaîne de requête.
+    // The solution arrives encrypted with this check's key; once
+    // decrypted, it reads as a query string.
     let decrypted = take_solution(req.query_string(), &ip, &ua);
     let q_owned = decrypted.clone().unwrap_or_default();
     let q = q_owned.as_str();
     let redirect = safe_redirect(&query_param(q, "redir").unwrap_or_default());
-    // La règle du vhost, pour journaliser et bannir.
+    // The vhost's rule, for logging and banning.
     let rule = resolve(reg, &state.routes.routes, &redirect, host)
         .or_else(|| resolve(reg, &state.routes.routes, "/", host));
     let sec = now_ms() / 1000;
@@ -316,7 +313,7 @@ fn verify_pass(
         );
     }
 
-    // Résultat : (ttl, horodatage du défi, bits exigés).
+    // Outcome: (ttl, challenge timestamp, required bits).
     let outcome = (|| -> Result<(u64, u64, u32), &'static str> {
         decrypted.as_ref().map_err(|e| *e)?;
         let p = |n: &str| query_param(q, n).ok_or("missing parameter");
@@ -341,8 +338,8 @@ fn verify_pass(
         ) {
             return Err("challenge not issued to this client");
         }
-        // Le délai de démarrage est imposé : une solution arrivée avant n'a
-        // pas attendu, quelle que soit sa justesse.
+        // The start delay is enforced: a solution arriving before it did
+        // not wait, regardless of its correctness.
         if t < ts + start {
             return Err("solved before the start delay");
         }
@@ -372,9 +369,9 @@ fn verify_pass(
             }
         }
         let hash = alg.digest(format!("{challenge}{nonce}").as_bytes());
-        // Difficulté de base (4 bits par cran), plus les bits du nombre de
-        // workers annoncé. Annoncer moins de workers n'abaisse jamais sous
-        // la base : un client qui ment ne gagne rien sur `difficulty`.
+        // Base difficulty (4 bits per step), plus the bits from the
+        // announced worker count. Announcing fewer workers never lowers
+        // below the base: a lying client gains nothing on `difficulty`.
         let workers: u32 = query_param(q, "wk")
             .and_then(|v| v.parse().ok())
             .unwrap_or(1);
@@ -383,16 +380,16 @@ fn verify_pass(
         } else {
             0
         };
-        // `on_software: harder` : bits fixés par le serveur à la fin de
-        // l'épreuve GPU, jamais par le client.
+        // `on_software: harder`: bits set by the server at the end of the
+        // GPU test, never by the client.
         let penalty: u32 = query_param(q, "gpu_penalty_bits")
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
         if !meets_bits(&hash, 4 * u32::from(d) + extra + penalty) {
             return Err("proof of work not met");
         }
-        // Mode décidé par le serveur à la fin de l'épreuve GPU (paliers
-        // compris) ; un client qui a sauté l'épreuve reçoit celui du moment.
+        // Mode decided by the server at the end of the GPU test (levels
+        // included); a client that skipped the test gets the current one.
         let decision = query_param(q, "gpu_decision").and_then(|d| OnSoftware::parse(&d));
         let decision = decision.or_else(|| {
             rule.and_then(|r| r.software.as_ref())
@@ -418,8 +415,8 @@ fn verify_pass(
                 }
             );
             let mut info = ClientInfo::from_query(q);
-            // Un rendu logiciel annoncé par le navigateur lui-même (WebGL ou
-            // WebGPU) n'est jamais un vrai GPU, quel que soit le temps.
+            // A software render announced by the browser itself (WebGL or
+            // WebGPU) is never a real GPU, regardless of the time.
             if matches!(info.gpu_check.as_str(), "hardware" | "slow")
                 && (software_renderer(&info.renderer) || software_renderer(&info.gpu_adapter))
             {
@@ -497,7 +494,7 @@ fn verify_pass(
     }
 }
 
-/// Réponse à une adresse bannie.
+/// Response to a banned address.
 fn banned_response(retry_after: u64, lang: Language) -> HttpResponse {
     let t = lang.texts();
     HttpResponse::Forbidden()
@@ -524,7 +521,7 @@ fn challenge_page(
     let t = rule.cfg.language.texts();
     let (d, alg, start_ms) = rule.draw(ts / 1000);
     let flags = rule.flags_at(ts / 1000);
-    // Sous charge, un laissez-passer plus court (palier `cookie_time_challenge`).
+    // Under load, a shorter pass (`cookie_time_challenge` level).
     let ttl = rule.pass_max_age(ts / 1000);
     let challenge = challenge_for(&reg.key, ts, d, alg, ttl, start_ms, flags, ip, ua);
     let redir = match req.query_string() {
@@ -543,8 +540,8 @@ fn challenge_page(
         },
     });
     let params = params.to_string().replace("</", "<\\/");
-    // Clé AES et script propres à cette page : le script est servi une
-    // seule fois, à une URL que seule cette page connaît.
+    // AES key and script specific to this page: the script is served
+    // once, at a URL only this page knows.
     let (token, _key) = register_pending_full(
         params,
         ip,
