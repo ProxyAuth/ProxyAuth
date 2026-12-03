@@ -225,7 +225,7 @@ fn de_interval<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> 
 }
 
 impl AdaptiveConfig {
-    /// Facteur de débit (1 = normal) pour une occupation `cpu` en %.
+    /// Rate factor (1 = normal) for a CPU usage `cpu` in %.
     pub fn factor(&self, cpu: u32) -> f64 {
         let thr = self.cpu_threshold.min(99) as f64;
         let cpu = (cpu.min(100)) as f64;
@@ -237,17 +237,17 @@ impl AdaptiveConfig {
     }
 }
 
-// ─── Bloc `bandwidth_max:` ────────────────────────────────────────────
+// ─── `bandwidth_max:` block ──────────────────────────────────────────
 
-/// `bandwidth_max:` — plafond **global** d'un vhost ou d'une route : tous
-/// clients confondus, au plus `request_per_second` requêtes par seconde.
-/// Le surplus reçoit `static_page` (statut 503, `Retry-After: 1`) au lieu
-/// d'atteindre le backend.
+/// `bandwidth_max:` — **global** ceiling of a vhost or route: all
+/// clients combined, at most `request_per_second` requests per second.
+/// The surplus receives `static_page` (status 503, `Retry-After: 1`)
+/// instead of reaching the backend.
 ///
 /// ```yaml
-/// bandwidth_max:                 # aussi accepté : bandwith_max
-///   request_per_second: 500      # ou requests_per_second
-///   burst: 1000                  # facultatif, défaut = request_per_second
+/// bandwidth_max:                 # also accepted: bandwith_max
+///   request_per_second: 500      # or requests_per_second
+///   burst: 1000                  # optional, default = request_per_second
 ///   static_page: "/var/www/busy.html"
 /// ```
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -259,16 +259,16 @@ pub struct BandwidthMax {
     pub burst: Option<u32>,
     #[serde(alias = "page")]
     pub static_page: String,
-    /// Adresses soumises au plafond (IP ou réseau CIDR). Vide : toutes.
+    /// Addresses subject to the ceiling (IP or CIDR network). Empty: all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ip_filtered: Vec<String>,
-    /// Adresses jamais soumises au plafond, ni comptées : réseau interne,
-    /// supervision… Prioritaire sur `ip_filtered`.
+    /// Addresses never subject to the ceiling, nor counted: internal
+    /// network, monitoring… Takes priority over `ip_filtered`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ip_nofiltered: Vec<String>,
-    /// Chemins jamais soumis au plafond, ni comptés (regex sur le chemin) :
-    /// fichiers statiques, page de surplus elle-même, sondes de santé…
-    /// Aussi accepté : `excludes`, `exclude_regex`.
+    /// Paths never subject to the ceiling, nor counted (regex on the path):
+    /// static files, the surplus page itself, health probes…
+    /// Also accepted: `excludes`, `exclude_regex`.
     #[serde(
         default,
         alias = "excludes",
@@ -276,30 +276,30 @@ pub struct BandwidthMax {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub exclude: Vec<String>,
-    /// Rempli par `expand_vhost_groups` quand la route hérite le bloc de
-    /// son groupe : tout le vhost partage alors un seul plafond.
+    /// Filled by `expand_vhost_groups` when the route inherits the block
+    /// from its group: the whole vhost then shares a single ceiling.
     #[serde(skip)]
     pub inherited_from_group: Option<usize>,
 }
 
-// ─── Quota validé ─────────────────────────────────────────────────────
+// ─── Validated quota ─────────────────────────────────────────────────
 
-/// Paramètres validés, prêts pour [`super::Limiter`].
+/// Validated parameters, ready for [`super::Limiter`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Quota {
-    /// Requêtes autorisées par fenêtre.
+    /// Allowed requests per window.
     pub count: u32,
     pub period: Duration,
     pub burst: u32,
     pub block: Duration,
-    /// Pénalité progressive : 1 = sans (le blocage dure toujours `block`).
+    /// Progressive penalty: 1 = none (the block always lasts `block`).
     pub penalty_factor: u32,
     pub penalty_max: Duration,
     pub penalty_forget: Duration,
 }
 
 impl RateLimitConfig {
-    /// Valide et normalise. `Err` décrit le problème en clair.
+    /// Validates and normalizes. `Err` describes the problem clearly.
     pub fn quota(&self) -> Result<Quota, String> {
         let (count, period) = match (self.limit_req_per_sec, self.limit_request) {
             (Some(_), Some(_)) => {
@@ -395,14 +395,14 @@ impl RateLimitConfig {
         })
     }
 
-    /// Le bloc fixe-t-il une limite générale (hors bloc `auth`) ?
+    /// Does the block set a general limit (outside the `auth` block)?
     pub fn has_general_limit(&self) -> bool {
         self.limit_req_per_sec.is_some() || self.limit_request.is_some()
     }
 
-    /// Description d'une ligne pour le démarrage.
-    /// Le bloc ne fixe aucune limite générale (ni `limit_req_per_sec` ni
-    /// `limit_request`) : seulement, peut-être, un bloc `auth`.
+    /// One-line description for startup.
+    /// The block sets no general limit (neither `limit_req_per_sec` nor
+    /// `limit_request`): only, perhaps, an `auth` block.
     pub fn describe(&self) -> String {
         if !self.has_general_limit() {
             return "routes unlimited".into();

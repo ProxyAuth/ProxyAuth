@@ -5,7 +5,7 @@ use super::*;
 
 pub const JS_PREFIX: &str = "/.proxyauth/antibot/js/";
 
-/// Une vérification en cours : sa clé AES, ses paramètres, son client.
+/// An in-progress check: its AES key, its parameters, its client.
 pub struct Pending {
     key: [u8; 32],
     params: String,
@@ -14,7 +14,7 @@ pub struct Pending {
     created: u64,
     key_ttl: u64,
     served: bool,
-    /// Épreuve GPU : graine, bits, début de la mesure (ms), résultat.
+    /// GPU test: seed, bits, start of measurement (ms), result.
     gpu: Option<GpuPending>,
 }
 
@@ -24,9 +24,9 @@ pub struct GpuPending {
     hardware_under_ms: u64,
     started: Option<u64>,
     result: Option<(&'static str, String, u64)>,
-    /// Bits ajoutés à la preuve de travail (`on_software: harder`).
+    /// Bits added to the proof of work (`on_software: harder`).
     penalty_bits: u32,
-    /// Le mode retenu à la fin de l'épreuve (paliers compris).
+    /// The mode retained at the end of the test (levels included).
     decision: OnSoftware,
     guard: Arc<SoftwareGuard>,
     lockdown: Option<Arc<LockdownState>>,
@@ -46,9 +46,9 @@ pub fn random_bytes<const N: usize>() -> Result<[u8; N], ring::error::Unspecifie
     Ok(bytes)
 }
 
-// Les fonctions `register_pending` et `register_pending_with` ont été
-// déplacées dans tests/helpers/antibot.rs car elles ne sont utilisées
-// que par les tests.
+// The functions `register_pending` and `register_pending_with` were
+// moved to tests/helpers/antibot.rs because they are only used by
+// tests.
 
 pub fn register_pending_full(
     params: String,
@@ -63,7 +63,7 @@ pub fn register_pending_full(
     if map.len() > 100_000 {
         map.retain(|_, p| sec.saturating_sub(p.created) <= p.key_ttl);
         if map.len() > 100_000 {
-            // Sous une attaque : on repart de zéro plutôt que de grossir.
+            // Under an attack: start from scratch rather than grow.
             map.clear();
         }
     }
@@ -98,8 +98,8 @@ pub fn register_pending_full(
     Ok((token, key))
 }
 
-/// Le script d'une vérification, une seule fois, au même client, dans le
-/// délai de la clé.
+/// The script of a check, only once, to the same client, within the
+/// key's lifetime.
 pub fn serve_script(token: &str, ip: &str, ua: &str) -> Option<String> {
     use crate::encoders::compat::b64_encode;
     let sec = now_ms() / 1000;
@@ -121,11 +121,11 @@ pub fn serve_script(token: &str, ip: &str, ua: &str) -> Option<String> {
     )
 }
 
-/// Préfixe des deux points d'entrée de l'épreuve GPU.
+/// Prefix of the two GPU test entry points.
 pub const GPU_PREFIX: &str = "/.proxyauth/antibot/gpu/";
 
-/// Début de l'épreuve GPU : la graine n'est révélée qu'à cet instant, et
-/// le serveur démarre son chronomètre. Une seule fois par vérification.
+/// Start of the GPU test: the seed is revealed only at this instant, and
+/// the server starts its stopwatch. Only once per check.
 pub fn gpu_start(token: &str, ip: &str, ua: &str) -> Option<String> {
     let mut p = pending().get_mut(token)?;
     if p.ip != ip || p.ua != ua || !p.served {
@@ -139,7 +139,7 @@ pub fn gpu_start(token: &str, ip: &str, ua: &str) -> Option<String> {
     Some(serde_json::json!({ "seed": g.seed, "bits": g.bits }).to_string())
 }
 
-/// Fin de l'épreuve GPU : temps mesuré par le serveur et classement.
+/// End of the GPU test: time measured by the server and classification.
 pub fn gpu_done(token: &str, ip: &str, ua: &str, q: &str) -> Option<&'static str> {
     let mut p = pending().get_mut(token)?;
     if p.ip != ip || p.ua != ua {
@@ -176,7 +176,7 @@ pub fn gpu_done(token: &str, ip: &str, ua: &str, q: &str) -> Option<&'static str
         }
     };
     let ms = g.started.map(|t0| now_ms().saturating_sub(t0)).unwrap_or(0);
-    // Le navigateur dit lui-même faire le rendu en logiciel.
+    // The browser itself reports rendering in software.
     let reported = format!(
         "{} {}",
         query_param(q, "r").unwrap_or_default(),
@@ -189,12 +189,12 @@ pub fn gpu_done(token: &str, ip: &str, ua: &str, q: &str) -> Option<&'static str
     };
     g.result = Some((class, api, ms));
     if no_hardware_gpu(class) {
-        // Compté, puis décision du moment : sous une vague, les paliers
-        // durcissent `on_software` pour tous les clients sans vrai GPU.
+        // Counted, then the current decision: under a wave, the levels
+        // tighten `on_software` for all clients without a real GPU.
         let sec = now_ms() / 1000;
         g.guard.record(sec);
         let (mode, extra) = g.guard.decision(sec);
-        // Verrouillage : pas de vrai GPU, pas de passage.
+        // Lockdown: no real GPU, no passage.
         let mode = if g
             .lockdown
             .as_ref()
@@ -214,8 +214,8 @@ pub fn gpu_done(token: &str, ip: &str, ua: &str, q: &str) -> Option<&'static str
     Some(class)
 }
 
-/// Classement GPU retenu : celui du serveur, ou `software` si le navigateur
-/// annonce un rendu logiciel.
+/// Retained GPU classification: the server's, or `software` if the browser
+/// announces a software render.
 pub fn effective_gpu_class(q: &str) -> String {
     let class = query_param(q, "gpu_check").unwrap_or_default();
     let reported = format!(
@@ -230,7 +230,7 @@ pub fn effective_gpu_class(q: &str) -> String {
     }
 }
 
-/// Les bits supplémentaires que le navigateur doit maintenant chercher.
+/// The extra bits the browser must now search.
 pub fn gpu_penalty(token: &str) -> u32 {
     pending()
         .get(token)
@@ -238,7 +238,7 @@ pub fn gpu_penalty(token: &str) -> u32 {
         .unwrap_or(0)
 }
 
-/// Déchiffre une solution (AES-256-GCM, le jeton en données associées).
+/// Decrypts a solution (AES-256-GCM, the token as associated data).
 pub fn open_sealed(key: &[u8; 32], token: &str, iv_b64: &str, c_b64: &str) -> Option<String> {
     use crate::encoders::compat::b64_decode;
     use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
@@ -255,8 +255,8 @@ pub fn open_sealed(key: &[u8; 32], token: &str, iv_b64: &str, c_b64: &str) -> Op
     String::from_utf8(plain.to_vec()).ok()
 }
 
-/// Retire la vérification (usage unique) et déchiffre sa solution ; renvoie
-/// les champs sous forme de chaîne de requête, lue ensuite comme avant.
+/// Removes the check (one-time use) and decrypts its solution; returns
+/// the fields as a query string, read afterwards as before.
 pub fn take_solution(q: &str, ip: &str, ua: &str) -> Result<String, &'static str> {
     let token = query_param(q, "t").ok_or("unencrypted solution")?;
     let (_, p) = pending()
@@ -280,7 +280,7 @@ pub fn take_solution(q: &str, ip: &str, ua: &str) -> Result<String, &'static str
     .ok_or("solution could not be decrypted")?;
     let mut map: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&plain).map_err(|_| "solution could not be decrypted")?;
-    // Le résultat GPU vient du serveur, jamais du client.
+    // The GPU result comes from the server, never from the client.
     for k in [
         "gpu_check",
         "gpu_api",
