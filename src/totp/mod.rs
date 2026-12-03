@@ -1,13 +1,13 @@
-//! Implémentation interne de TOTP (Time-Based One-Time Password)
+//! Internal TOTP (Time-Based One-Time Password) implementation
 //!
-//! Remplace `totp-rs` pour réduire les dépendances externes.
+//! Replaces `totp-rs` to reduce external dependencies.
 //!
-//! Spécification: RFC 6238 (TOTP) et RFC 4226 (HOTP)
+//! Specification: RFC 6238 (TOTP) and RFC 4226 (HOTP)
 
 use crate::crypto::hmac;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Algorithme de hachage pour TOTP
+/// Hashing algorithm for TOTP
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Algorithm {
     #[allow(dead_code)]
@@ -18,7 +18,7 @@ pub enum Algorithm {
 }
 
 impl Algorithm {
-    /// Nom de l'algorithme (pour les URI OTPAUTH)
+    /// Algorithm name (for OTPAUTH URIs)
     #[allow(dead_code)]
     pub fn name(&self) -> &'static str {
         match self {
@@ -29,7 +29,7 @@ impl Algorithm {
     }
 }
 
-/// Structure TOTP
+/// TOTP structure
 pub struct TOTP {
     algorithm: Algorithm,
     digits: u32,
@@ -40,14 +40,14 @@ pub struct TOTP {
 }
 
 impl TOTP {
-    /// Crée un nouveau TOTP
+    /// Creates a new TOTP
     ///
     /// # Arguments
-    /// - `algorithm`: Algorithme de hachage (SHA1, SHA256, SHA512)
-    /// - `digits`: Nombre de chiffres du code (généralement 6)
-    /// - `skew`: Tolérance de dérive (en périodes)
-    /// - `period`: Période en secondes (généralement 30)
-    /// - `secret`: Secret en octets
+    /// - `algorithm`: Hashing algorithm (SHA1, SHA256, SHA512)
+    /// - `digits`: Number of code digits (generally 6)
+    /// - `skew`: Drift tolerance (in periods)
+    /// - `period`: Period in seconds (generally 30)
+    /// - `secret`: Secret in bytes
     pub fn new(
         algorithm: Algorithm,
         digits: u32,
@@ -74,28 +74,28 @@ impl TOTP {
         })
     }
 
-    /// Génère le code TOTP pour le timestamp actuel
+    /// Generates the TOTP code for the current timestamp
     pub fn generate(&self, now: SystemTime) -> String {
         let now_secs = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as u64;
 
         self.generate_at(now_secs)
     }
 
-    /// Génère le code TOTP pour un timestamp en secondes depuis l'époque Unix
+    /// Generates the TOTP code for a timestamp in seconds since the Unix epoch
     pub fn generate_from_seconds(&self, now_secs: u64) -> String {
         self.generate_at(now_secs)
     }
 
-    /// Génère le code TOTP pour un timestamp spécifique (en secondes)
+    /// Generates the TOTP code for a specific timestamp (in seconds)
     pub fn generate_at(&self, timestamp_secs: u64) -> String {
-        // Calculer le counter (timestamp / period)
+        // Compute the counter (timestamp / period)
         let counter = timestamp_secs / self.period;
 
-        // Convertir en 8 octets big-endian
+        // Convert to 8 big-endian bytes
         let mut counter_bytes = [0u8; 8];
         counter_bytes.copy_from_slice(&counter.to_be_bytes());
 
-        // Calculer HMAC
+        // Compute HMAC
         let hmac_bytes = self.hmac(&counter_bytes);
 
         // Dynamic truncation (RFC 4226)
@@ -109,21 +109,21 @@ impl TOTP {
         let modulus = 10u32.pow(self.digits);
         let truncated = code % modulus;
 
-        // Padding avec des zéros à gauche
+        // Zero-padding on the left
         format!("{:0width$}", truncated, width = self.digits as usize)
     }
 
-    /// Vérifie un code TOTP avec tolérance de dérive
+    /// Verifies a TOTP code with drift tolerance
     #[allow(dead_code)]
     pub fn verify(&self, code: &str, now: SystemTime) -> bool {
         let now_secs = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as u64;
 
-        // Vérifier avec une fenêtre de skew
+        // Check with a skew window
         for offset in 0..=self.skew {
             let timestamp = now_secs.saturating_sub((offset as u64) * self.period);
             let expected = self.generate_at(timestamp);
 
-            // Comparaison constante (sécurité)
+            // Constant-time comparison (security)
             if constant_time_eq(code.as_bytes(), expected.as_bytes()) {
                 return true;
             }
@@ -142,7 +142,7 @@ impl TOTP {
     }
 }
 
-/// Comparaison constante pour la sécurité
+/// Constant-time comparison for security
 #[allow(dead_code)]
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
