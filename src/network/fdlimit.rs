@@ -1,21 +1,19 @@
-//! Limite de descripteurs de fichiers du processus (`RLIMIT_NOFILE`).
+//! Process file descriptor limit (`RLIMIT_NOFILE`).
 //!
-//! Chaque connexion client consomme un descripteur, chaque connexion
-//! vers un backend un autre. La limite « souple » par défaut de Linux
-//! est de **1024** : au-delà d'environ 1000 connexions simultanées,
-//! `accept()` échoue (EMFILE), les clients restent en file d'attente
-//! puis expirent, et les connexions vers les backends ne s'ouvrent plus
-//! (502). ProxyAuth la relève donc lui-même au démarrage, avant
-//! d'abandonner les droits root, comme le font nginx
-//! (`worker_rlimit_nofile`) ou HAProxy.
+//! Each client connection consumes one descriptor, each backend
+//! connection another one. Linux's default "soft" limit is **1024**: beyond
+//! about 1000 simultaneous connections, `accept()` fails (EMFILE),
+//! clients stay queued then time out, and backend connections no longer
+//! open (502). ProxyAuth therefore raises it itself at startup, before
+//! dropping root privileges, as nginx (`worker_rlimit_nofile`) or HAProxy do.
 
 use nix::sys::resource::{Resource, getrlimit, setrlimit};
 
-/// Plafond visé : largement assez pour un proxy, et la valeur maximale
-/// usuelle de `fs.nr_open`.
+/// Target ceiling: plenty for a proxy, and the usual maximum of
+/// `fs.nr_open`.
 const TARGET: u64 = 1_048_576;
 
-/// Ce qui a été obtenu.
+/// What was obtained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FdLimit {
     pub before: u64,
@@ -29,19 +27,19 @@ fn nr_open() -> u64 {
         .unwrap_or(TARGET)
 }
 
-/// Relève la limite souple — et, si le processus en a le droit (root /
-/// CAP_SYS_RESOURCE), la limite dure — vers [`TARGET`], bornée par
-/// `fs.nr_open`. Sans privilège, la limite souple monte jusqu'à la
-/// limite dure, ce qui est toujours permis.
+/// Raises the soft limit — and, if the process has the right (root /
+/// CAP_SYS_RESOURCE), the hard limit — to [`TARGET`], bounded by
+/// `fs.nr_open`. Without privilege, the soft limit rises to the hard
+/// limit, which is always allowed.
 pub fn raise() -> std::io::Result<FdLimit> {
     let (soft, hard) = getrlimit(Resource::RLIMIT_NOFILE).map_err(std::io::Error::from)?;
     let wanted = TARGET.min(nr_open());
 
-    // Tentative privilégiée : souple = dure = `wanted` (sans jamais
-    // abaisser une limite dure déjà plus haute).
+    // Privileged attempt: soft = hard = `wanted` (never lowering a hard
+    // limit already higher).
     let new_hard = hard.max(wanted);
     if setrlimit(Resource::RLIMIT_NOFILE, wanted.min(new_hard), new_hard).is_err() {
-        // Pas le droit de toucher la limite dure : souple → dure.
+        // No right to touch the hard limit: soft → hard.
         setrlimit(Resource::RLIMIT_NOFILE, hard, hard).map_err(std::io::Error::from)?;
     }
 
@@ -52,12 +50,12 @@ pub fn raise() -> std::io::Result<FdLimit> {
     })
 }
 
-/// En dessous, ProxyAuth prévient au démarrage.
+/// Below this, ProxyAuth warns at startup.
 pub const COMFORTABLE: u64 = 65_536;
 
-/// Connexions client simultanées tenables avec `limit` descripteurs :
-/// une connexion client + au plus une vers un backend chacune, moins une
-/// marge pour les fichiers, journaux et sockets d'écoute.
+/// Simultaneous client connections sustainable with `limit` descriptors:
+/// one client connection + at most one to a backend each, minus a margin
+/// for files, logs and listener sockets.
 pub fn max_connections_for(limit: u64) -> u64 {
     limit.saturating_sub(256) / 2
 }

@@ -68,28 +68,28 @@ pub struct AppConfig {
     #[serde(default)]
     pub compression: CompressionConfig,
 
-    /// Cache mémoire des fichiers statiques, pages d'erreur et réponses
-    /// compressées. Voir `config::internal_cache`.
+    /// In-memory cache of static files, error pages and compressed
+    /// responses. See `config::internal_cache`.
     #[serde(default)]
     pub internal_cache: crate::config::internal_cache::InternalCacheConfig,
 
-    /// Délai (en secondes, décimales acceptées : `0.5`) avant que
-    /// l'allocateur rende au système la mémoire libérée. `0` : tout de
-    /// suite (RSS plus bas, un peu plus d'appels système sous charge).
-    /// Absent : réglage de mimalloc (1 s). Voir `main::apply_purge_delay`.
+    /// Delay (in seconds, decimals accepted: `0.5`) before the allocator
+    /// returns freed memory to the system. `0`: immediately (lower RSS,
+    /// a few more system calls under load). Absent: mimalloc's setting
+    /// (1 s). See `main::apply_purge_delay`.
     #[serde(default)]
     pub purge_delay: Option<f64>,
 
-    /// Délai (secondes, décimales acceptées) laissé aux requêtes en cours
-    /// quand ProxyAuth s'arrête ou redémarre ; les connexions encore
-    /// ouvertes ensuite (téléchargements, WebSocket, streaming) sont
-    /// coupées. `0` : coupure immédiate. Défaut : 2 s.
+    /// Delay (seconds, decimals accepted) given to in-flight requests
+    /// when ProxyAuth stops or restarts; connections still open after
+    /// that (downloads, WebSocket, streaming) are cut. `0`: immediate cut.
+    /// Default: 2 s.
     #[serde(default)]
     pub shutdown_timeout: Option<f64>,
 
-    /// `"discovery-csp": "auto"` : en-têtes de sécurité de base (CSP
-    /// anti-clickjacking, nosniff, HSTS…) sur toutes les réponses HTTPS
-    /// de tous les vhosts. Voir `network::security_headers`.
+    /// `"discovery-csp": "auto"`: basic security headers (CSP
+    /// anti-clickjacking, nosniff, HSTS…) on all HTTPS responses of all
+    /// vhosts. See `network::security_headers`.
     #[serde(default, rename = "discovery-csp", alias = "discovery_csp")]
     pub discovery_csp: Option<crate::network::security_headers::DiscoveryCsp>,
 
@@ -154,10 +154,10 @@ pub struct AppConfig {
     #[serde(default = "default_ip_blocklist_refresh_interval")]
     pub ip_blocklist_refresh_interval_secs: u64,
 
-    /// Bloquer sur tout le serveur, avant toute route, les adresses que
-    /// l'anti-bot a bannies : ProxyAuth relit toutes les 15 s les fichiers
-    /// `ban.export` de `routes.yml` et les ajoute à `ip_blocklists`. Un
-    /// bannissement expiré ou levé disparaît du fichier, donc du blocage.
+    /// Block server-wide, before any route, the addresses the anti-bot has
+    /// banned: ProxyAuth re-reads every 15 s the `ban.export` files of
+    /// `routes.yml` and adds them to `ip_blocklists`. An expired or
+    /// lifted ban disappears from the file, thus from the block.
     #[serde(default)]
     pub antibots_auto: bool,
 

@@ -924,51 +924,51 @@ pub struct RouteRule {
     #[serde(default)]
     pub streaming: Option<bool>,
 
-    /// `discovery-csp` pour ce vhost : `auto` ou `off`, prioritaire sur
-    /// config.json. Hérité du groupe `vhosts:`.
+    /// `discovery-csp` for this vhost: `auto` or `off`, takes priority
+    /// over config.json. Inherited from the `vhosts:` group.
     #[serde(default, rename = "discovery-csp", alias = "discovery_csp")]
     pub discovery_csp: Option<crate::network::security_headers::DiscoveryCsp>,
 
-    /// Réglages `internal_cache` propres à cette route (hérités du
-    /// groupe `vhosts:`, puis de config.json, champ par champ).
+    /// `internal_cache` settings specific to this route (inherited from
+    /// the `vhosts:` group, then config.json, field by field).
     #[serde(default)]
     pub internal_cache: Option<crate::config::internal_cache::InternalCacheConfig>,
 
-    /// Cache des réponses du backend (voir `network::backend_cache`).
-    /// `true`, `false` ou un bloc. Hérité du groupe `vhosts:`.
+    /// Backend response cache (see `network::backend_cache`).
+    /// `true`, `false` or a block. Inherited from the `vhosts:` group.
     #[serde(default)]
     pub cache_backend: Option<crate::network::backend_cache::BackendCacheConfig>,
 
-    /// Plafond global de requêtes par seconde, tous clients confondus ; le
-    /// surplus reçoit une page statique (voir `network::ratelimit`). Aussi
-    /// accepté : `bandwith_max`.
+    /// Global ceiling of requests per second, all clients combined; the
+    /// surplus receives a static page (see `network::ratelimit`). Also
+    /// accepted: `bandwith_max`.
     #[serde(default, alias = "bandwith_max")]
     pub bandwidth_max: Option<crate::network::ratelimit::BandwidthMax>,
 
-    /// Anti-bot par preuve de travail (voir `network::antibot`). Hérité du
-    /// groupe `vhosts:`.
+    /// Anti-bot by proof of work (see `network::antibot`). Inherited
+    /// from the `vhosts:` group.
     #[serde(default)]
     pub antibot: Option<crate::network::antibot::AntiBotConfig>,
 
-    /// Relaie les connexions WebSocket (`Upgrade: websocket`) vers
-    /// `target`, qui peut alors être en `ws://` ou `wss://`. Voir
-    /// `network::websocket`. Hérité du groupe `vhosts:` ; défaut : non.
+    /// Relays WebSocket connections (`Upgrade: websocket`) to `target`,
+    /// which can then be `ws://` or `wss://`. See `network::websocket`.
+    /// Inherited from the `vhosts:` group; default: off.
     #[serde(default)]
     pub forward_websocket: Option<bool>,
 
-    /// Limitation de débit de cette route (ou, posée sur un groupe
-    /// `vhosts:`, de tout le vhost — un seul compteur partagé). Voir
-    /// `network::ratelimit` pour le format. `None` : pas de limite.
+    /// Rate limiting of this route (or, set on a `vhosts:` group, of the
+    /// whole vhost — a single shared counter). See `network::ratelimit`
+    /// for the format. `None`: no limit.
     #[serde(default)]
     pub ratelimit: Option<crate::network::ratelimit::RateLimitConfig>,
 
-    /// Port d'écoute de ce vhost. `None` : le `port` de config.json.
-    /// Voir `network::vhost_listen`.
+    /// Listen port of this vhost. `None`: the `port` from config.json.
+    /// See `network::vhost_listen`.
     #[serde(default)]
     pub port: Option<u16>,
 
-    /// Protocole HTTP servi pour ce vhost : `h1`, `h2` ou `auto`
-    /// (défaut). Voir `network::vhost_listen`.
+    /// HTTP protocol served for this vhost: `h1`, `h2` or `auto`
+    /// (default). See `network::vhost_listen`.
     #[serde(default)]
     pub protocol: Option<crate::network::vhost_listen::HttpProtocol>,
 

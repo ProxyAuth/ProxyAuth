@@ -20,7 +20,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
-/// Nom de l'allocateur compilé, affiché au démarrage.
+/// Name of the compiled allocator, displayed at startup.
 const ALLOCATOR: &str = if cfg!(feature = "jemalloc") {
     "jemalloc"
 } else {
@@ -39,18 +39,18 @@ impl FormatTime for LocalTime {
     }
 }
 
-/// `mi_option_purge_delay` (même position dans mimalloc v2 et v3).
+/// `mi_option_purge_delay` (same position in mimalloc v2 and v3).
 #[cfg(not(feature = "jemalloc"))]
 const MI_OPTION_PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
 
-/// Applique `purge_delay` (config.json, en secondes) à l'allocateur.
+/// Applies `purge_delay` (config.json, in seconds) to the allocator.
 ///
-/// mimalloc garde la mémoire libérée un moment avant de la rendre au
-/// système, pour la réutiliser sans appel système (1 s par défaut, et
-/// davantage pour ses arènes). Sous une charge qui varie, la RSS reste
-/// donc plus haute que la mémoire réellement utilisée. `0` la rend
-/// aussitôt : mesuré à environ −20 % de RSS avec 2 000 connexions
-/// HTTP/2 ouvertes, pour un léger surcoût d'appels système.
+/// mimalloc keeps freed memory for a while before returning it to the
+/// system, to reuse it without a system call (1 s by default, and more
+/// for its arenas). Under varying load, the RSS therefore stays higher
+/// than the memory actually in use. `0` returns it immediately: measured
+/// at about −20 % RSS with 2 000 open HTTP/2 connections, for a slight
+/// system-call overhead.
 fn apply_purge_delay(seconds: Option<f64>) {
     let Some(secs) = seconds else { return };
     if !secs.is_finite() || secs < 0.0 {
@@ -64,15 +64,15 @@ fn apply_purge_delay(seconds: Option<f64>) {
 
 #[cfg(not(feature = "jemalloc"))]
 fn set_allocator_purge_delay_ms(ms: i64) {
-    // SAFETY: réglage d'une option de mimalloc, sans pointeur ; mimalloc
-    // le prend en compte aux prochaines purges.
+    // SAFETY: setting a mimalloc option, no pointer; mimalloc takes it
+    // into account on the next purges.
     unsafe { libmimalloc_sys::mi_option_set(MI_OPTION_PURGE_DELAY, ms as std::os::raw::c_long) };
 }
 
-/// jemalloc : l'équivalent de `purge_delay` est le délai de « décroissance »
-/// des pages libérées (`dirty_decay_ms`, puis `muzzy_decay_ms`). Réglé pour
-/// les arènes à venir (`arenas.*`) et pour toutes celles qui existent déjà
-/// (`arena.4096.*`, 4096 = MALLCTL_ARENAS_ALL).
+/// jemalloc: the equivalent of `purge_delay` is the "decay" delay of freed
+/// pages (`dirty_decay_ms`, then `muzzy_decay_ms`). Set for upcoming arenas
+/// (`arenas.*`) and for all already-existing ones (`arena.4096.*`,
+/// 4096 = MALLCTL_ARENAS_ALL).
 #[cfg(feature = "jemalloc")]
 fn set_allocator_purge_delay_ms(ms: i64) {
     let value = ms as isize;
@@ -82,8 +82,8 @@ fn set_allocator_purge_delay_ms(ms: i64) {
         &b"arena.4096.dirty_decay_ms\0"[..],
         &b"arena.4096.muzzy_decay_ms\0"[..],
     ] {
-        // SAFETY: noms d'options jemalloc terminés par NUL, valeur de type
-        // ssize_t comme le documente jemalloc pour ces options.
+        // SAFETY: NUL-terminated jemalloc option names, ssize_t value as
+        // documented by jemalloc for these options.
         if let Err(e) = unsafe { tikv_jemalloc_ctl::raw::write(name, value) } {
             warn!(
                 "jemalloc: cannot set {}: {e}",

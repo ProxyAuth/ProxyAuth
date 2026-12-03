@@ -17,7 +17,7 @@ pub struct StoreFile {
     offenders: Vec<StoredOffender>,
 }
 
-/// Les détecteurs qui partagent ce fichier.
+/// The detectors that share this file.
 pub fn detectors_of(path: &str) -> Vec<Arc<Detector>> {
     all_detectors()
         .into_iter()
@@ -25,8 +25,8 @@ pub fn detectors_of(path: &str) -> Vec<Arc<Detector>> {
         .collect()
 }
 
-/// Écrit l'état de ces détecteurs (adresses bannies ou dans leur fenêtre
-/// de comptage) : fichier temporaire puis renommage, droits 0600.
+/// Writes the state of these detectors (banned addresses or in their
+/// counting window): temporary file then rename, 0600 permissions.
 pub fn save_store(path: &str, detectors: &[Arc<Detector>]) -> std::io::Result<usize> {
     let sec = now_ms() / 1000;
     let mut offenders = Vec::new();
@@ -66,7 +66,7 @@ pub fn save_store(path: &str, detectors: &[Arc<Detector>]) -> std::io::Result<us
     Ok(n)
 }
 
-/// Sauvegarde tous les fichiers `ban.store` (arrêt, unban, tâche de fond).
+/// Saves all `ban.store` files (shutdown, unban, background task).
 pub fn save_all_stores() {
     let mut paths: Vec<String> = all_detectors()
         .iter()
@@ -81,9 +81,9 @@ pub fn save_all_stores() {
     }
 }
 
-/// Relit un fichier `ban.store` dans les détecteurs des vhosts qu'il
-/// nomme. Les dates sont absolues : un bannissement reprend avec le temps
-/// qu'il lui restait, une fenêtre de comptage là où elle en était.
+/// Re-reads a `ban.store` file into the detectors of the vhosts it
+/// names. Dates are absolute: a ban resumes with the time it had left,
+/// a counting window where it was.
 pub fn load_store(path: &str, detectors: &[Arc<Detector>]) -> (usize, usize) {
     let Ok(bytes) = std::fs::read(path) else {
         return (0, 0);
@@ -120,9 +120,9 @@ pub fn iso(sec: u64) -> String {
         .unwrap_or_default()
 }
 
-/// Le contenu du fichier `ban.export` : seulement les bannissements en
-/// cours. La durée restante n'y figure pas — elle reste gérée par
-/// l'anti-bot (et `ban.store`) ; quand elle s'achève, l'IP sort du fichier.
+/// The content of the `ban.export` file: only the bans in progress.
+/// The remaining duration is not there — it stays managed by the
+/// anti-bot (and `ban.store`); when it ends, the IP leaves the file.
 pub fn export_text(detectors: &[Arc<Detector>], sec: u64) -> String {
     let mut bans: Vec<(u64, String, IpAddr, String)> = Vec::new();
     for d in detectors {
@@ -151,8 +151,8 @@ pub fn export_text(detectors: &[Arc<Detector>], sec: u64) -> String {
 
 pub static EXPORTED: OnceLock<Mutex<std::collections::HashMap<String, String>>> = OnceLock::new();
 
-/// Réécrit les fichiers `ban.export` dont le contenu a changé
-/// (atomiquement, mode 0644). Appelé toutes les 5 s, et aussitôt après
+/// Rewrites the `ban.export` files whose content changed
+/// (atomically, mode 0644). Called every 5 s, and right after
 /// `unban`.
 pub fn write_exports() {
     let sec = now_ms() / 1000;
@@ -170,7 +170,7 @@ pub fn write_exports() {
             .collect();
         let text = export_text(&ds, sec);
         let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
-        // L'en-tête ne change qu'avec la liste : on compare tout.
+        // The header changes only with the list: compare everything.
         if l.get(&path) == Some(&text) {
             continue;
         }
@@ -198,7 +198,7 @@ pub fn write_exports() {
     }
 }
 
-/// Les fichiers `ban.export` de ces routes (pour `antibots_auto`).
+/// The `ban.export` files of these routes (for `antibots_auto`).
 pub fn export_paths(routes: &[RouteRule]) -> Vec<String> {
     let mut v: Vec<String> = routes
         .iter()
@@ -211,14 +211,14 @@ pub fn export_paths(routes: &[RouteRule]) -> Vec<String> {
 
 // ───────────────────────────────────────────── administration
 
-/// Une adresse bannie, pour `proxyauth antibot list`.
+/// A banned address, for `proxyauth antibot list`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BanInfo {
     pub vhost: String,
     pub ip: String,
     pub remaining_secs: u64,
     pub detections: u32,
-    /// Ce qui a conduit au bannissement, raison principale en tête.
+    /// What led to the ban, main reason first.
     #[serde(default)]
     pub reason: String,
 }
@@ -236,8 +236,8 @@ pub fn all_detectors() -> Vec<Arc<Detector>> {
     out
 }
 
-/// Lève le bannissement d'une adresse sur tous les vhosts, et oublie ses
-/// détections. Renvoie les vhosts où elle était bannie.
+/// Lifts the ban of an address on all vhosts, and forgets its
+/// detections. Returns the vhosts where it was banned.
 pub fn unban(ip: IpAddr) -> Vec<String> {
     let sec = now_ms() / 1000;
     let mut lifted = Vec::new();
