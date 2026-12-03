@@ -495,7 +495,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Open file limit: 1024 by default on Linux, i.e. a
     // ceiling of about 1000 simultaneous connections. Raised here, while
     // the process is still root (the limit survives dropping
-    // des droits) — voir network::fdlimit.
+    // privileges) — see network::fdlimit.
     match network::fdlimit::raise() {
         Ok(l) => {
             if l.after < network::fdlimit::COMFORTABLE {
@@ -512,8 +512,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(e) => eprintln!("warning: could not read/raise the open-files limit: {e}"),
     }
 
-    // Le noyau plafonne silencieusement la file d'attente de `listen()`
-    // to `net.core.somaxconn`.
+    // The kernel silently caps the `listen()` accept queue
+    // at `net.core.somaxconn`.
     if let Some(somaxconn) = fs::read_to_string("/proc/sys/net/core/somaxconn")
         .ok()
         .and_then(|s| s.trim().parse::<u32>().ok())
@@ -764,7 +764,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let routes = Arc::new(routes);
 
     // Connection pools to backends: one per worker, hence the
-    // partage de `max_idle_per_host` entre tous les workers.
+    // sharing of `max_idle_per_host` across all workers.
     network::shared_client::set_worker_threads(
         config.worker as usize * config.num_instances.max(1) as usize,
     );
@@ -843,9 +843,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let ip_blocklist: Arc<arc_swap::ArcSwap<Vec<crate::network::ipnet::IpNet>>> =
         Arc::new(arc_swap::ArcSwap::from_pointee(Vec::new()));
-    // Two parts, merged into `ip_blocklist`: the sources
-    // `ip_blocklists`, et (`antibots_auto`) les fichiers `ban.export` de
-    // l'anti-bot, relus toutes les 15 s.
+    // Two parts, merged into `ip_blocklist`: the `ip_blocklists`
+    // sources, and (`antibots_auto`) the anti-bot `ban.export` files,
+    // re-read every 15 s.
     let bl_sources: Arc<arc_swap::ArcSwap<Vec<crate::network::ipnet::IpNet>>> =
         Arc::new(arc_swap::ArcSwap::from_pointee(Vec::new()));
     let bl_antibot: Arc<arc_swap::ArcSwap<Vec<crate::network::ipnet::IpNet>>> =
@@ -1192,8 +1192,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Rate limiters, built once and shared by all
-    // les instances et tous leurs workers : un seul compteur par vhost,
-    // quel que soit `num_instances`.
+    // instances and all their workers: a single counter per vhost,
+    // regardless of `num_instances`.
     let limiters = match RateLimiters::from_routes(&routes.routes) {
         Ok(l) => Arc::new(l),
         Err(e) => {

@@ -72,33 +72,33 @@ pub struct GpuCheck {
     /// `auto` (WebGPU, sinon WebGL 2), `webgpu`, `webgl2`.
     #[serde(default)]
     pub mode: GpuMode,
-    /// Bits nuls exigés : 2^bits essais en moyenne (28 ≈ 268 millions).
+    /// Required zero bits: 2^bits attempts on average (28 ≈ 268 million).
     #[serde(default = "default_gpu_bits")]
     pub bits: u8,
-    /// Temps accordé au navigateur ; au-delà, il abandonne (`timeout`).
+    /// Time allowed to the browser; beyond that, it gives up (`timeout`).
     #[serde(default = "default_gpu_budget", deserialize_with = "de_seconds")]
     pub budget: f64,
-    /// En dessous de ce temps, mesuré par le serveur, la carte compte
-    /// comme un vrai GPU (`hardware`) ; au-dessus, `slow`.
+    /// Below this time, measured by the server, the card counts
+    /// as a real GPU (`hardware`); above it, `slow`.
     #[serde(default = "default_gpu_budget", deserialize_with = "de_seconds")]
     pub hardware_under: f64,
-    /// Que faire d'un client **sans vrai GPU** (`software`, `slow`,
-    /// `timeout`, `invalid`, `unavailable`) : `allow` (le laisser, simple
-    /// signal), `harder` (preuve de travail alourdie de `software_extra`
-    /// crans), `detect` (le laisser, mais compter une détection), `refuse`.
+    /// What to do with a client **without a real GPU** (`software`, `slow`,
+    /// `timeout`, `invalid`, `unavailable`): `allow` (let it through, simple
+    /// signal), `harder` (proof of work heavy by `software_extra`
+    /// steps), `detect` (let it through, but count a detection), `refuse`.
     #[serde(default)]
     pub on_software: OnSoftware,
-    /// Crans de difficulté ajoutés avec `harder` (1 à 4 ; chaque cran ×16).
+    /// Difficulty steps added with `harder` (1 to 4; each step ×16).
     #[serde(default = "default_software_extra")]
     pub software_extra: u8,
-    /// Montée en puissance sous une vague de clients sans vrai GPU : au-delà
-    /// de `request` en `period` secondes, `on_software` et/ou
-    /// `software_extra` passent à la valeur du palier (le plus sévère des
-    /// paliers atteints l'emporte), au moins `software_hold` secondes.
+    /// Ratchet under a wave of clients without a real GPU: beyond
+    /// `request` in `period` seconds, `on_software` and/or
+    /// `software_extra` move to the level's value (the most severe of
+    /// the levels reached wins), for at least `software_hold` seconds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub software_levels: Vec<SoftwareLevel>,
-    /// Durée minimale d'une montée en puissance après le dernier
-    /// dépassement (défaut 60 s).
+    /// Minimum duration of a ratchet after the last
+    /// exceeding (default 60s).
     #[serde(default = "default_software_hold", deserialize_with = "de_seconds_u64")]
     pub software_hold: u64,
 }
@@ -106,28 +106,28 @@ fn default_software_hold() -> u64 {
     60
 }
 
-/// `lockdown:` — sous un trafic extrême, tout client qui se présente comme
-/// un navigateur doit le prouver entièrement, sans les exceptions
-/// habituelles. Chaque mesure de `refuse` peut être choisie ; par défaut,
-/// toutes.
+/// `lockdown:` — under extreme traffic, every client presenting itself as
+/// a browser must prove it fully, without the usual
+/// exceptions. Each `refuse` measure can be chosen; by default,
+/// all of them.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LockdownConfig {
-    /// Requêtes en `period` secondes au-delà desquelles le verrouillage
-    /// s'active.
+    /// Requests in `period` seconds beyond which the lockdown
+    /// activates.
     pub request: u64,
     #[serde(default = "default_period")]
     pub period: u64,
-    /// Trafic compté : ce vhost (défaut) ou tout le serveur.
+    /// Traffic counted: this vhost (default) or the whole server.
     #[serde(default)]
     pub scope: LoadScope,
-    /// Durée minimale du verrouillage après le dernier dépassement.
+    /// Minimum lockdown duration after the last exceeding.
     #[serde(default = "default_lockdown_hold", deserialize_with = "de_seconds_u64")]
     pub hold: u64,
-    /// Ce qui est refusé pendant le verrouillage (défaut : tout).
+    /// What is refused during the lockdown (default: everything).
     #[serde(default = "all_lockdown_rules")]
     pub refuse: Vec<LockdownRule>,
-    /// Ce que `request` compte (comme dans `load_levels`).
+    /// What `request` counts (as in `load_levels`).
     #[serde(default)]
     pub count: LevelCount,
 }
@@ -138,20 +138,20 @@ fn default_lockdown_hold() -> u64 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LockdownRule {
-    /// Pas de vraie carte graphique à l'épreuve GPU (avec `gpu_check`).
+    /// No real graphics card on the GPU test (with `gpu_check`).
     NoGpu,
-    /// Rendu WebGL logiciel annoncé (SwiftShader, llvmpipe, WARP).
+    /// Announced software WebGL rendering (SwiftShader, llvmpipe, WARP).
     SoftwareRenderer,
-    /// Pas de rendu WebGL valide.
+    /// No valid WebGL rendering.
     NoWebgl,
-    /// `navigator.webdriver`, fenêtre 0×0.
+    /// `navigator.webdriver`, 0×0 window.
     Headless,
-    /// Les clients qui ne s'annoncent pas comme navigateurs : refusés au
-    /// lieu de passer (`only_browsers`).
+    /// Clients that do not announce themselves as browsers: refused
+    /// instead of passing (`only_browsers`).
     NonBrowsers,
-    /// Les robots vérifiés par nom d'hôte ne sont plus exemptés.
+    /// Hostname-verified bots are no longer exempted.
     Crawlers,
-    /// Les laissez-passer délivrés avant le verrouillage sont redemandés.
+    /// Passes issued before the lockdown are re-requested.
     OldPasses,
 }
 
@@ -168,7 +168,7 @@ pub fn all_lockdown_rules() -> Vec<LockdownRule> {
     ]
 }
 
-/// L'état du verrouillage d'un vhost.
+/// The lockdown state of a vhost.
 #[derive(Debug)]
 pub struct LockdownState {
     cfg: LockdownConfig,
@@ -190,7 +190,7 @@ impl LockdownState {
     pub fn refuses(&self, sec: u64, r: LockdownRule) -> bool {
         self.active(sec) && self.cfg.refuse.contains(&r)
     }
-    /// Réévalue d'après le trafic compté, et journalise les changements.
+    /// Re-evaluates based on the counted traffic, and logs the changes.
     pub fn update(&self, sec: u64, vhost_traffic: &Traffic, vhost_software: Option<&Traffic>) {
         use std::sync::atomic::Ordering;
         let none = Traffic::new();
@@ -225,11 +225,11 @@ impl LockdownState {
     }
 }
 
-/// Un palier de `software_levels`.
+/// A level of `software_levels`.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SoftwareLevel {
-    /// Clients sans vrai GPU vus pendant `period` secondes.
+    /// Clients without a real GPU seen during `period` seconds.
     pub request: u64,
     #[serde(default = "default_period")]
     pub period: u64,
@@ -237,11 +237,11 @@ pub struct SoftwareLevel {
     pub on_software: Option<OnSoftware>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub software_extra: Option<u8>,
-    /// Compter sur ce vhost (défaut) ou sur tout le serveur.
+    /// Count on this vhost (default) or on the whole server.
     #[serde(default)]
     pub scope: LoadScope,
-    /// `software` ici (les clients sans vrai GPU) ; `requests` pour les
-    /// paliers venus de `load_levels`.
+    /// `software` here (the clients without a real GPU); `requests` for the
+    /// levels coming from `load_levels`.
     #[serde(default = "count_software")]
     pub count: LevelCount,
 }
@@ -250,7 +250,7 @@ fn count_software() -> LevelCount {
 }
 
 impl OnSoftware {
-    /// Du plus doux au plus sévère.
+    /// From the mildest to the most severe.
     pub fn severity(self) -> u8 {
         match self {
             OnSoftware::Allow => 0,
@@ -284,18 +284,18 @@ pub fn server_software() -> &'static Traffic {
     SERVER_SOFTWARE.get_or_init(Traffic::new)
 }
 
-/// L'état de `on_software` d'un vhost : compteur des clients sans vrai GPU
-/// et montée en puissance en cours.
+/// The `on_software` state of a vhost: counter of clients without a real GPU
+/// and the ratchet in progress.
 #[derive(Debug)]
 pub struct SoftwareGuard {
     pub cfg: GpuCheck,
-    /// `gpu_check.software_levels` et les paliers de `load_levels` qui
-    /// fixent `on_software` / `software_extra`.
+    /// `gpu_check.software_levels` and the `load_levels` levels that
+    /// set `on_software` / `software_extra`.
     levels: Vec<SoftwareLevel>,
-    /// Les requêtes du vhost (paliers `count: requests`).
+    /// The vhost's requests (levels `count: requests`).
     requests: Arc<Traffic>,
     pub seen: Traffic,
-    /// Décision imposée jusqu'à `until` (secondes Unix).
+    /// Decision imposed until `until` (Unix seconds).
     escalated: Mutex<Option<(OnSoftware, u8, u64)>>,
 }
 
@@ -324,13 +324,13 @@ impl SoftwareGuard {
         }
     }
 
-    /// Compte un client sans vrai GPU.
+    /// Counts a client without a real GPU.
     pub fn record(&self, sec: u64) {
         self.seen.record(sec);
         server_software().record(sec);
     }
 
-    /// Le mode et les crans en vigueur maintenant.
+    /// The mode and steps in force right now.
     pub fn decision(&self, sec: u64) -> (OnSoftware, u8) {
         let (mut mode, mut extra) = (self.cfg.on_software, self.cfg.software_extra);
         let mut reached = false;
@@ -394,7 +394,7 @@ pub enum OnSoftware {
     Refuse,
 }
 
-/// Le résultat de l'épreuve GPU ne montre pas une vraie carte graphique.
+/// The GPU test result does not show a real graphics card.
 pub fn no_hardware_gpu(class: &str) -> bool {
     matches!(
         class,
@@ -427,9 +427,9 @@ impl GpuMode {
     }
 }
 
-/// Le hachage de l'épreuve GPU : 32 tours d'un mélangeur d'entiers 32 bits.
-/// Le même code tourne en WGSL (WebGPU), en GLSL (WebGL 2) et ici, où une
-/// seule évaluation suffit à vérifier une solution.
+/// The GPU test hash: 32 rounds of a 32-bit integer mixer.
+/// The same code runs in WGSL (WebGPU), in GLSL (WebGL 2) and here, where a
+/// single evaluation is enough to verify a solution.
 pub fn gpu_hash(seed: u32, n: u32) -> u32 {
     let mut x = seed ^ n;
     for i in 0..32u32 {
@@ -447,7 +447,7 @@ pub fn gpu_meets(h: u32, bits: u8) -> bool {
     bits == 0 || (h >> (32 - u32::from(bits.min(31)))) == 0
 }
 
-/// Langue des pages de l'anti-bot.
+/// Language of the anti-bot pages.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
@@ -458,7 +458,7 @@ pub enum Language {
     En,
 }
 
-/// Les textes d'une langue.
+/// The texts of a language.
 pub struct Texts {
     pub html_lang: &'static str,
     pub title: &'static str,
@@ -530,34 +530,34 @@ impl Language {
     }
 }
 
-/// Un palier de charge : si le vhost a reçu au moins `request` requêtes
-/// pendant les `period` dernières secondes, la difficulté passe à
-/// `difficulty` (au minimum).
+/// A load level: if the vhost received at least `request` requests
+/// during the last `period` seconds, the difficulty moves to
+/// `difficulty` (at minimum).
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LoadLevel {
     pub request: u64,
     #[serde(default = "default_period")]
     pub period: u64,
-    /// Difficulté minimale à ce palier ; défaut : inchangée.
+    /// Minimum difficulty at this level; default: unchanged.
     #[serde(default, deserialize_with = "de_opt_u8_loose")]
     pub difficulty: Option<u8>,
-    /// Âge maximal d'un laissez-passer à ce palier, en secondes : sous
-    /// forte charge, les visiteurs dont le passage est plus ancien sont
-    /// redéfiés, et les nouveaux reçoivent un cookie de cette durée.
-    /// Aussi accepté : `cookie_time_challenge`.
+    /// Maximum age of a pass at this level, in seconds: under
+    /// heavy load, visitors whose pass is older are
+    /// re-challenged, and new ones receive a cookie of this duration.
+    /// Also accepted: `cookie_time_challenge`.
     #[serde(
         default,
         alias = "cookie_time_challenge",
         deserialize_with = "de_opt_seconds_u64"
     )]
     pub cookie_ttl: Option<u64>,
-    /// Trafic compté : celui du vhost (`vhost`, défaut) ou de **tout le
-    /// serveur**, tous vhosts confondus (`server`).
+    /// Traffic counted: the vhost's (`vhost`, default) or **the whole
+    /// server's**, all vhosts combined (`server`).
     #[serde(default)]
     pub scope: LoadScope,
-    /// Cœurs du visiteur utilisés sous cette charge (`full`, `2`, `3`…),
-    /// à la place de `client_cores`.
+    /// Visitor cores used under this load (`full`, `2`, `3`…),
+    /// instead of `client_cores`.
     #[serde(
         default,
         alias = "cpu_usage",
@@ -565,23 +565,23 @@ pub struct LoadLevel {
         skip_serializing_if = "Option::is_none"
     )]
     pub client_cores: Option<CoreUsage>,
-    /// Ce palier déclenche le verrouillage : `true` (toutes les règles,
-    /// 120 s), ou `{ hold, refuse }`. Un seul palier peut le faire.
+    /// This level triggers the lockdown: `true` (all rules,
+    /// 120s), or `{ hold, refuse }`. Only one level can do it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lockdown: Option<LockdownSpec>,
-    /// À ce palier, `gpu_check.on_software` devient au moins celui-ci.
+    /// At this level, `gpu_check.on_software` becomes at least this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_software: Option<OnSoftware>,
-    /// À ce palier, `gpu_check.software_extra` devient au moins celui-ci.
+    /// At this level, `gpu_check.software_extra` becomes at least this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub software_extra: Option<u8>,
-    /// Ce que `request` compte : `requests` (défaut) ou `software`.
+    /// What `request` counts: `requests` (default) or `software`.
     #[serde(default)]
     pub count: LevelCount,
 }
 
-/// Ce qu'un palier compte : toutes les requêtes (défaut), ou les clients
-/// sans vrai GPU à l'épreuve `gpu_check` (`software`).
+/// What a level counts: all requests (default), or the clients
+/// without a real GPU on the `gpu_check` test (`software`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LevelCount {
@@ -590,7 +590,7 @@ pub enum LevelCount {
     Software,
 }
 
-/// `lockdown:` dans un palier de `load_levels`.
+/// `lockdown:` inside a `load_levels` level.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum LockdownSpec {
@@ -604,7 +604,7 @@ pub enum LockdownSpec {
 }
 
 impl LoadLevel {
-    /// Le verrouillage que ce palier déclenche, avec son seuil.
+    /// The lockdown this level triggers, with its threshold.
     pub fn lockdown_config(&self) -> Option<LockdownConfig> {
         let (hold, refuse) = match self.lockdown.as_ref()? {
             LockdownSpec::On(false) => return None,
@@ -633,15 +633,15 @@ pub enum LoadScope {
     Server,
 }
 
-/// Toutes les requêtes du serveur, tous vhosts confondus
+/// All the server's requests, all vhosts combined
 /// (`scope: server`).
 static SERVER_TRAFFIC: OnceLock<Traffic> = OnceLock::new();
 pub fn server_traffic() -> &'static Traffic {
     SERVER_TRAFFIC.get_or_init(Traffic::new)
 }
 
-/// `ban:` — une adresse détectée au moins `after` fois en `period`
-/// secondes est bloquée (`403`) pendant `duration` secondes, sur tout le
+/// `ban:` — an address detected at least `after` times in `period`
+/// seconds is blocked (`403`) for `duration` seconds, across the whole
 /// vhost.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -652,17 +652,17 @@ pub struct BanConfig {
     pub period: u64,
     #[serde(default = "default_ban_duration", deserialize_with = "de_seconds_u64")]
     pub duration: u64,
-    /// Fichier où les détections et bannissements sont gardés : sauvegardé
-    /// toutes les 30 s, à l'arrêt et après `proxyauth antibot unban`, relu
-    /// au démarrage. Sans lui, un redémarrage remet tout à zéro.
+    /// File where detections and bans are kept: saved
+    /// every 30s, on shutdown and after `proxyauth antibot unban`, re-read
+    /// on startup. Without it, a restart resets everything to zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<String>,
-    /// Fichier texte des adresses bannies en ce moment, au format de
-    /// `ip_blocklists` : une IP par ligne, précédée d'un commentaire `#`
-    /// (date du bannissement, vhost, raisons). Réécrit dès qu'il change ;
-    /// un bannissement expiré ou levé en sort. Chargé automatiquement avec
-    /// `antibots_auto: true` (config.json), ou par n'importe quelle source
-    /// `ip_blocklists`, y compris sur d'autres serveurs.
+    /// Text file of the addresses currently banned, in the format of
+    /// `ip_blocklists`: one IP per line, preceded by a `#` comment
+    /// (ban date, vhost, reasons). Rewritten as soon as it changes;
+    /// an expired or lifted ban leaves it. Loaded automatically with
+    /// `antibots_auto: true` (config.json), or by any
+    /// `ip_blocklists` source, including on other servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub export: Option<String>,
 }
@@ -676,16 +676,16 @@ fn default_ban_duration() -> u64 {
     3600
 }
 
-/// `antibot:` sur un vhost (hérité par ses routes) ou sur une route.
+/// `antibot:` on a vhost (inherited by its routes) or on a route.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AntiBotConfig {
     #[serde(default = "yes")]
     pub enabled: bool,
-    /// Zéros hexadécimaux exigés en tête du hash (1 à 8).
+    /// Hexadecimal zeros required at the head of the hash (1 to 8).
     #[serde(default = "default_difficulty", deserialize_with = "de_u8_loose")]
     pub difficulty: u8,
-    /// Une difficulté tirée au hasard pour chaque visiteur.
+    /// A randomly drawn difficulty for each visitor.
     #[serde(
         default,
         deserialize_with = "de_u8_list_loose",
@@ -694,112 +694,112 @@ pub struct AntiBotConfig {
     pub random_difficulty: Vec<u8>,
     #[serde(default)]
     pub algorithm: Algorithm,
-    /// Un algorithme tiré au hasard pour chaque visiteur.
+    /// A randomly drawn algorithm for each visitor.
     #[serde(
         default,
         alias = "random_algorithme",
         skip_serializing_if = "Vec::is_empty"
     )]
     pub random_algorithm: Vec<Algorithm>,
-    /// Attente minimale avant le calcul (`2`, `"2s"`, `"1500ms"`).
+    /// Minimum wait before the computation (`2`, `"2s"`, `"1500ms"`).
     #[serde(default, deserialize_with = "de_seconds")]
     pub min_start: f64,
-    /// Attente maximale ; défaut = `min_start`.
+    /// Maximum wait; default = `min_start`.
     #[serde(default = "neg", deserialize_with = "de_seconds")]
     pub max_start: f64,
-    /// Exiger un rendu WebGL.
+    /// Require a WebGL rendering.
     #[serde(default = "yes")]
     pub webgl: bool,
-    /// Refuser les rendus logiciels (SwiftShader, llvmpipe…).
+    /// Reject software renderings (SwiftShader, llvmpipe…).
     #[serde(default)]
     pub reject_software_gl: bool,
-    /// Refuser `navigator.webdriver` et les fenêtres de taille nulle.
+    /// Reject `navigator.webdriver` and zero-sized windows.
     #[serde(default = "yes")]
     pub reject_headless: bool,
-    /// Durée de vie de la clé AES d'une vérification, en secondes : le
-    /// script doit être chargé et la solution envoyée dans ce délai, une
-    /// seule fois. Aussi accepté : `key_lifetime`.
+    /// Lifetime of a verification's AES key, in seconds: the
+    /// script must be loaded and the solution sent within this delay, one
+    /// time only. Also accepted: `key_lifetime`.
     #[serde(
         default = "default_key_ttl",
         alias = "key_lifetime",
         deserialize_with = "de_seconds_u64"
     )]
     pub key_ttl: u64,
-    /// Ajuster la difficulté au nombre de workers du visiteur : un bit de
-    /// plus (travail ×2) à chaque doublement, pour que chacun attende à
-    /// peu près autant. `difficulty` est alors celle d'un client à un seul
-    /// worker. Activé par défaut.
+    /// Adjust the difficulty to the visitor's number of workers: one more bit
+    /// (work ×2) at each doubling, so that each waits
+    /// about the same. `difficulty` is then that of a client with a single
+    /// worker. Enabled by default.
     #[serde(default = "yes")]
     pub scale_with_workers: bool,
-    /// Cœurs du visiteur utilisés pour le calcul : `full` (tous, défaut),
-    /// ou un diviseur `n` → `cœurs / n − 1` (au moins 1). `2` sur une
-    /// machine à 8 cœurs en utilise 3, `3` en utilise 1. L'algorithme
-    /// `slow` reste toujours sur un seul cœur.
+    /// Visitor cores used for the computation: `full` (all, default),
+    /// or a divisor `n` → `cores / n − 1` (at least 1). `2` on an
+    /// 8-core machine uses 3, `3` uses 1. The `slow` algorithm
+    /// always stays on a single core.
     #[serde(default, alias = "cpu_usage", alias = "cores")]
     pub client_cores: CoreUsage,
-    /// Deuxième épreuve, sur la carte graphique (WebGPU, sinon WebGL 2) :
-    /// mesurée par le serveur et journalisée (`gpu_check`). Un signal, pas
-    /// une barrière : personne n'est refusé sur ce seul critère.
+    /// Second test, on the graphics card (WebGPU, else WebGL 2):
+    /// measured by the server and logged (`gpu_check`). A signal, not
+    /// a barrier: no one is refused on this criterion alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_check: Option<GpuCheck>,
-    /// Verrouillage sous trafic extrême (voir [`LockdownConfig`]).
+    /// Lockdown under extreme traffic (see [`LockdownConfig`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lockdown: Option<LockdownConfig>,
-    /// Langue des pages (vérification, échec, blocage) : `fr` ou `en`.
+    /// Language of the pages (verification, failure, block): `fr` or `en`.
     #[serde(default, alias = "lang")]
     pub language: Language,
-    /// Page à soi, avec `{{ script }}` (et `{{ title }}`).
+    /// Your own page, with `{{ script }}` (and `{{ title }}`).
     #[serde(default, alias = "page", skip_serializing_if = "Option::is_none")]
     pub static_page: Option<String>,
-    /// Difficulté selon le trafic du vhost.
+    /// Difficulty according to the vhost's traffic.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub load_levels: Vec<LoadLevel>,
-    /// Seuil d'activation : l'anti-bot ne défie personne tant que le vhost
-    /// reçoit moins de `request` requêtes par `period` secondes. Sans
-    /// `request`, il est toujours actif.
+    /// Activation threshold: the anti-bot challenges no one as long as the vhost
+    /// receives fewer than `request` requests per `period` seconds. Without
+    /// `request`, it is always active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<u64>,
-    /// Fenêtre du seuil, en secondes (1 à 60).
+    /// Threshold window, in seconds (1 to 60).
     #[serde(default = "default_period")]
     pub period: u64,
-    /// Une fois déclenché, l'anti-bot reste actif au moins `hold` secondes
-    /// après le dernier dépassement (défaut : 60), pour ne pas s'éteindre
-    /// et se rallumer au rythme des vagues d'une attaque.
+    /// Once triggered, the anti-bot stays active for at least `hold` seconds
+    /// after the last exceeding (default: 60), so it does not turn off
+    /// and back on at the pace of an attack's waves.
     #[serde(default = "default_hold", deserialize_with = "de_seconds_u64")]
     pub hold: u64,
-    /// Journal CSV des détections : date, vhost, IP, User-Agent, raison
-    /// (en anglais), chemin. Créé s'il n'existe pas, en ajout sinon.
+    /// CSV log of the detections: date, vhost, IP, User-Agent, reason
+    /// (in English), path. Created if it does not exist, appended otherwise.
     #[serde(default, alias = "log", skip_serializing_if = "Option::is_none")]
     pub detection_log: Option<String>,
-    /// Bannir une adresse après trop de détections.
+    /// Ban an address after too many detections.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ban: Option<BanConfig>,
-    /// Laisser passer sans défi toute requête qui porte un en-tête
-    /// `Authorization`. **Désactivé par défaut** : n'importe quel client
-    /// peut ajouter `Authorization: x` — c'était une porte ouverte. À
-    /// n'activer que pour un backend d'API dont les clients s'annoncent
-    /// comme navigateurs.
+    /// Let through without a challenge any request carrying an
+    /// `Authorization` header. **Disabled by default**: any client
+    /// can add `Authorization: x` — that was an open door. To
+    /// enable only for an API backend whose clients announce
+    /// themselves as browsers.
     #[serde(default)]
     pub trust_authorization: bool,
-    /// Écrire dans `detection_log` chaque requête qui **passe sans défi**,
-    /// avec la raison (`passed without challenge: …`) — pour comprendre
-    /// pourquoi un client n'a pas eu la page. Une ligne par client, raison
-    /// et chemin et par minute ; rien n'est compté pour le bannissement.
+    /// Write to `detection_log` each request that **passes without a challenge**,
+    /// with the reason (`passed without challenge: …`) — to understand
+    /// why a client did not get the page. One line per client, reason
+    /// and path per minute; nothing is counted for the ban.
     #[serde(default)]
     pub log_bypass: bool,
-    /// Écrire aussi les vérifications **réussies** dans `detection_log`
-    /// (raison `passed`), avec les mêmes informations sur le navigateur.
+    /// Also write the **successful** verifications to `detection_log`
+    /// (reason `passed`), with the same information about the browser.
     #[serde(default)]
     pub log_passes: bool,
-    /// Validité du laissez-passer : secondes, ou `"30m"`, `"12h"`, `"7d"`.
-    /// Aussi accepté : `cookie_time_challenge`.
+    /// Pass validity: seconds, or `"30m"`, `"12h"`, `"7d"`.
+    /// Also accepted: `cookie_time_challenge`.
     #[serde(
         default = "default_cookie_ttl",
         alias = "cookie_time_challenge",
         deserialize_with = "de_seconds_u64"
     )]
     pub cookie_ttl: u64,
-    /// Ne défier que les User-Agent « Mozilla » (les navigateurs).
+    /// Challenge only the "Mozilla" User-Agents (the browsers).
     #[serde(default = "yes")]
     pub only_browsers: bool,
     #[serde(
@@ -811,25 +811,25 @@ pub struct AntiBotConfig {
     pub exclude: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ip_nofiltered: Vec<String>,
-    /// Domaines dont les machines ne sont jamais défiées, d'après le DNS
-    /// inverse **confirmé** de l'adresse (`googlebot.com`, `search.msn.com`).
-    /// Un `*.` en tête est accepté et ignoré.
+    /// Domains whose machines are never challenged, based on the **confirmed**
+    /// reverse DNS of the address (`googlebot.com`, `search.msn.com`).
+    /// A leading `*.` is accepted and ignored.
     #[serde(
         default,
         alias = "hostnames_nofiltered",
         skip_serializing_if = "Vec::is_empty"
     )]
     pub hostname_nofiltered: Vec<String>,
-    /// Attente maximale d'une résolution DNS de `hostname_nofiltered`
-    /// avant de servir quand même la page de vérification : `300ms` par
-    /// défaut. La résolution continue en arrière-plan et son résultat est
-    /// mis en cache pour la requête suivante.
+    /// Maximum wait for a `hostname_nofiltered` DNS resolution
+    /// before serving the verification page anyway: `300ms` by
+    /// default. The resolution continues in the background and its result is
+    /// cached for the next request.
     #[serde(default = "default_dns_timeout", deserialize_with = "de_seconds")]
     pub dns_timeout: f64,
-    /// Au-delà de ce trafic, la vérification par nom d'hôte est coupée :
-    /// plus aucune résolution DNS, et tout client passe par les autres
-    /// règles de l'anti-bot. Sous une attaque venant de milliers d'adresses,
-    /// cela évite des milliers de résolutions. Aussi accepté :
+    /// Beyond this traffic, the hostname verification is cut off:
+    /// no more DNS resolution, and every client goes through the other
+    /// anti-bot rules. Under an attack coming from thousands of addresses,
+    /// this avoids thousands of resolutions. Also accepted:
     /// `hostname_disable_above`.
     #[serde(
         default,
@@ -929,7 +929,7 @@ fn de_seconds<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
 
 // ───────────────────────────────────────────── traffic counter
 
-/// Requêtes reçues par seconde, sur les 60 dernières secondes.
+/// Requests received per second, over the last 60 seconds.
 #[derive(Debug)]
 pub struct Traffic {
     buckets: Mutex<[(u64, u64); 60]>,
@@ -949,7 +949,7 @@ impl Traffic {
         }
         slot.1 += 1;
     }
-    /// Requêtes des `period` dernières secondes (seconde en cours comprise).
+    /// Requests of the last `period` seconds (current second included).
     pub fn count(&self, sec: u64, period: u64) -> u64 {
         let b = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
         let from = sec.saturating_sub(period.saturating_sub(1));
@@ -962,7 +962,7 @@ impl Traffic {
 
 // ───────────────────────────────────────────── page
 
-/// La page servie, gardée en mémoire et relue si le fichier change.
+/// The page served, kept in memory and re-read if the file changes.
 #[derive(Debug)]
 pub struct Page {
     path: Option<std::path::PathBuf>,

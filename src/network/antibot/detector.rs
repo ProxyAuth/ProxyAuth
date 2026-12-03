@@ -12,10 +12,10 @@ pub fn hostname_matches(host: &str, domains: &[String]) -> bool {
     })
 }
 
-/// DNS inverse confirmé (FCrDNS) : le nom donné par le PTR de l'adresse
-/// doit appartenir à un domaine autorisé **et** se résoudre lui-même vers
-/// cette adresse. Sans la seconde étape, n'importe qui pourrait nommer son
-/// adresse `crawl.googlebot.com`.
+/// Confirmed reverse DNS (FCrDNS): the name given by the address's PTR
+/// must belong to an authorized domain **and** resolve itself back to
+/// that address. Without the second step, anyone could name their
+/// address `crawl.googlebot.com`.
 pub fn verify_hostname(
     ip: IpAddr,
     domains: &[String],
@@ -26,7 +26,7 @@ pub fn verify_hostname(
     (hostname_matches(&name, domains) && forward(&name).contains(&ip)).then_some(name)
 }
 
-/// PTR de l'adresse, par le résolveur du système (`getnameinfo`).
+/// PTR of the address, via the system resolver (`getnameinfo`).
 pub fn reverse_dns(ip: IpAddr) -> Option<String> {
     let mut host = [0 as libc::c_char; 1025];
     let rc = match ip {
@@ -39,8 +39,8 @@ pub fn reverse_dns(ip: IpAddr) -> Option<String> {
                 },
                 sin_zero: [0; 8],
             };
-            // SAFETY: structure initialisée, tampon de sortie de taille
-            // annoncée ; getnameinfo n'écrit pas au-delà.
+            // SAFETY: initialized structure, output buffer of the
+            // announced size; getnameinfo does not write beyond it.
             unsafe {
                 libc::getnameinfo(
                     (&sin as *const libc::sockaddr_in).cast(),
@@ -59,7 +59,7 @@ pub fn reverse_dns(ip: IpAddr) -> Option<String> {
             sin6.sin6_addr = libc::in6_addr {
                 s6_addr: v6.octets(),
             };
-            // SAFETY: comme ci-dessus.
+            // SAFETY: as above.
             unsafe {
                 libc::getnameinfo(
                     (&sin6 as *const libc::sockaddr_in6).cast(),
@@ -76,7 +76,7 @@ pub fn reverse_dns(ip: IpAddr) -> Option<String> {
     if rc != 0 {
         return None;
     }
-    // SAFETY: getnameinfo a écrit une chaîne terminée par NUL.
+    // SAFETY: getnameinfo wrote a NUL-terminated string.
     let name = unsafe { std::ffi::CStr::from_ptr(host.as_ptr()) };
     name.to_str().ok().map(str::to_owned)
 }
@@ -89,19 +89,19 @@ pub fn forward_dns(name: &str) -> Vec<IpAddr> {
         .unwrap_or_default()
 }
 
-/// Résultats mis en cache une heure (cinq minutes en cas d'échec) : une
-/// adresse n'est résolue qu'une fois.
+/// Results cached for one hour (five minutes on failure): an
+/// address is resolved only once.
 static DNS_CACHE: OnceLock<dashmap::DashMap<IpAddr, (Option<String>, u64)>> = OnceLock::new();
-/// Au plus 32 résolutions en même temps : une attaque depuis des milliers
-/// d'adresses ne monopolise pas les threads ; au-delà, pas d'exemption.
+/// At most 32 resolutions at once: an attack from thousands
+/// of addresses does not monopolize the threads; beyond that, no exemption.
 static DNS_SLOTS: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
 
-/// Robot vérifié par son nom ? La requête attend au plus `wait` ; une
-/// résolution plus lente **continue en arrière-plan** et met elle-même son
-/// résultat en cache, pour la requête suivante. Avant, la requête attendait
-/// jusqu'à 3 s — la page de vérification arrivait alors avec 3 s de retard
-/// pour chaque nouvelle adresse au DNS lent — et un délai dépassé était
-/// mémorisé 5 minutes comme un échec.
+/// Bot verified by its name? The request waits at most `wait`; a
+/// slower resolution **continues in the background** and caches its own
+/// result, for the next request. Before, the request waited
+/// up to 3s — the verification page then arrived with a 3s delay
+/// for each new address on slow DNS — and a missed deadline was
+/// memorized for 5 minutes as a failure.
 pub async fn hostname_allowed(
     ip: IpAddr,
     domains: &'static [String],
@@ -121,8 +121,8 @@ pub async fn hostname_allowed(
     if cache.len() > 100_000 {
         cache.retain(|_, e| e.1 > sec);
     }
-    // Une seule résolution par adresse : en attendant, l'adresse compte
-    // comme non vérifiée (au plus 10 s).
+    // One resolution per address: while waiting, the address counts
+    // as unverified (at most 10s).
     cache.insert(ip, (None, sec + 10));
     let lookup = tokio::task::spawn_blocking(move || {
         let _permit = permit;
@@ -147,8 +147,8 @@ pub async fn hostname_allowed(
 
 // ───────────────────────────────────────────── detections
 
-/// Une ligne CSV : chaque champ entre guillemets, guillemets doublés,
-/// retours à la ligne retirés (un User-Agent ne peut pas casser le fichier).
+/// A CSV line: each field quoted, quotes doubled,
+/// newlines removed (a User-Agent cannot break the file).
 
 pub fn csv_line(fields: &[&str]) -> String {
     let mut line = fields
@@ -162,8 +162,8 @@ pub fn csv_line(fields: &[&str]) -> String {
 
 pub const CSV_HEADER: &str = "timestamp,host,ip,user_agent,reason,path,gpu,renderer,vendor,webgl_version,viewport,screen,pixel_ratio,cores,webdriver,language,platform,timezone,difficulty,algorithm,solve_ms,workers,bits,server_ms,gpu_check,gpu_api,gpu_ms,gpu_adapter,proxyauth_version\n";
 
-/// Ce que le navigateur a rapporté en envoyant sa solution. Vide pour les
-/// détections faites sans solution (page redemandée, POST…).
+/// What the browser reported when sending its solution. Empty for
+/// detections made without a solution (page re-requested, POST…).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClientInfo {
     pub renderer: String,
@@ -180,26 +180,26 @@ pub struct ClientInfo {
     pub difficulty: String,
     pub algorithm: String,
     pub solve_ms: String,
-    /// Workers lancés par le navigateur (annoncés avec la solution).
+    /// Workers started by the browser (announced with the solution).
     pub workers: String,
-    /// Bits exigés : 4 × difficulté + bits des workers.
+    /// Required bits: 4 × difficulty + workers' bits.
     pub bits: String,
-    /// Temps mesuré **par le serveur**, de l'envoi de la page de défi à la
-    /// réception de la solution (délai de démarrage compris) — contrairement
-    /// à `solve_ms`, mesuré par le navigateur, il ne peut pas être falsifié.
+    /// Time measured **by the server**, from sending the challenge page to
+    /// receiving the solution (startup delay included) — unlike
+    /// `solve_ms`, measured by the browser, it cannot be forged.
     pub server_ms: String,
-    /// Épreuve GPU, mesurée par le serveur : `hardware`, `slow`, `timeout`,
-    /// `unavailable`, `invalid`, ou vide sans `gpu_check`.
+    /// GPU test, measured by the server: `hardware`, `slow`, `timeout`,
+    /// `unavailable`, `invalid`, or empty without `gpu_check`.
     pub gpu_check: String,
     pub gpu_api: String,
     pub gpu_ms: String,
-    /// Fabricant / architecture annoncés par WebGPU (`nvidia/pascal`).
+    /// Manufacturer / architecture announced by WebGPU (`nvidia/pascal`).
     pub gpu_adapter: String,
 }
 
 impl ClientInfo {
-    /// Lu depuis la requête de solution ; chaque valeur est bornée à 200
-    /// caractères (elle vient du client).
+    /// Read from the solution request; each value is bounded to 200
+    /// characters (it comes from the client).
     pub fn from_query(q: &str) -> Self {
         let g = |n: &str| {
             query_param(q, n)
@@ -243,8 +243,8 @@ impl ClientInfo {
         }
     }
 
-    /// `hardware`, `software` (SwiftShader, llvmpipe…), `none` (pas de
-    /// WebGL), ou vide si le navigateur n'a rien envoyé.
+    /// `hardware`, `software` (SwiftShader, llvmpipe…), `none` (no
+    /// WebGL), or empty if the browser sent nothing.
     pub fn gpu(&self) -> &'static str {
         if self.renderer.is_empty() {
             if self.viewport.is_empty() { "" } else { "none" }
@@ -256,16 +256,16 @@ impl ClientInfo {
     }
 }
 
-/// Écrit le journal CSV dans un thread à part, par blocs : une rafale de
-/// détections pendant une attaque ne ralentit pas les requêtes.
+/// Writes the CSV log in a separate thread, in batches: a burst of
+/// detections during an attack does not slow down the requests.
 pub fn csv_writer(path: String) -> std::sync::mpsc::Sender<String> {
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     let _ = std::thread::Builder::new()
         .name("antibot-log".into())
         .spawn(move || {
             use std::io::Write;
-            // Ouvert au premier événement, donc après l'abandon des
-            // privilèges root : le fichier appartient à `run_user`.
+            // Opened on the first event, therefore after dropping
+            // root privileges: the file belongs to `run_user`.
             let mut out: Option<std::io::BufWriter<std::fs::File>> = None;
             loop {
                 match rx.recv_timeout(Duration::from_secs(1)) {
@@ -296,12 +296,12 @@ pub fn csv_writer(path: String) -> std::sync::mpsc::Sender<String> {
                             }
                         }
                         if let Some(w) = out.as_mut() {
-                            // Tout ce qui attend est écrit d'un bloc, puis le
-                            // tampon est vidé : une ligne est sur le disque
-                            // aussitôt, même si la suivante arrive avant la
-                            // seconde d'inactivité (qui seule vidait le tampon
-                            // auparavant — sous un flot continu, rien n'était
-                            // écrit, et un arrêt perdait tout).
+                            // Everything waiting is written in one batch, then the
+                            // buffer is flushed: a line is on the disk
+                            // immediately, even if the next one arrives before the
+                            // inactivity second (which alone used to flush the buffer
+                            // before — under a continuous flow, nothing was
+                            // written, and a stop lost everything).
                             let _ = w.write_all(line.as_bytes());
                             while let Ok(more) = rx.try_recv() {
                                 let _ = w.write_all(more.as_bytes());
@@ -331,11 +331,11 @@ pub struct Offender {
     pub window_start: u64,
     pub count: u32,
     pub banned_until: u64,
-    /// Détections de la fenêtre par raison (8 raisons distinctes au plus).
+    /// Window detections by reason (at most 8 distinct reasons).
     reasons: Vec<(String, u32)>,
-    /// Résumé figé au moment du bannissement (`proxyauth antibot list`).
+    /// Summary frozen at the time of the ban (`proxyauth antibot list`).
     pub ban_reason: String,
-    /// Début du bannissement (secondes Unix).
+    /// Start of the ban (Unix seconds).
     #[serde(default)]
     pub banned_at: u64,
 }
@@ -363,23 +363,23 @@ impl Offender {
     }
 }
 
-/// Détections d'un vhost : journal CSV et bannissements.
+/// Detections of a vhost: CSV log and bans.
 #[derive(Debug)]
 pub struct Detector {
-    /// Le vhost (pour `proxyauth antibot list`).
+    /// The vhost (for `proxyauth antibot list`).
     pub label: String,
     pub log: Option<Mutex<std::sync::mpsc::Sender<String>>>,
     pub ban: Option<BanConfig>,
     pub offenders: dashmap::DashMap<IpAddr, Offender>,
-    /// Lignes identiques (adresse, raison, chemin) écrites au plus une fois
-    /// par minute : (dernière écriture, répétitions tues depuis).
+    /// Identical lines (address, reason, path) written at most once
+    /// per minute: (last write, repetitions silenced since).
     pub recent: dashmap::DashMap<u64, (u64, u32)>,
 }
 
 const CSV_REPEAT_WINDOW: u64 = 60;
 
 impl Detector {
-    /// Bannie en ce moment ? Renvoie la fin du bannissement.
+    /// Banned right now? Returns the end of the ban.
     pub fn banned_until(&self, ip: IpAddr, sec: u64) -> Option<u64> {
         self.offenders
             .get(&ip)
@@ -440,12 +440,12 @@ impl Detector {
         self.write(host, &ip_s, ua, reason, path, &ClientInfo::default());
     }
 
-    /// Une vérification réussie (`log_passes`).
+    /// A successful verification (`log_passes`).
     pub fn passed(&self, host: &str, ip: &str, ua: &str, path: &str, info: &ClientInfo) {
         self.write(host, ip, ua, "passed", path, info);
     }
 
-    /// Une détection : écrite au journal, comptée pour le bannissement.
+    /// A detection: written to the log, counted for the ban.
     pub fn detect(
         &self,
         sec: u64,
@@ -458,7 +458,7 @@ impl Detector {
         self.detect_with(sec, host, ip, ua, reason, path, &ClientInfo::default());
     }
 
-    /// Comme [`detect`](Self::detect), avec ce que le navigateur a envoyé.
+    /// Like [`detect`](Self::detect), with what the browser sent.
     #[allow(clippy::too_many_arguments)]
     pub fn detect_with(
         &self,
@@ -475,8 +475,8 @@ impl Detector {
         self.count_for_ban(sec, host, ip, &ip_s, ua, reason, path);
     }
 
-    /// Une requête passée sans défi (`log_bypass`) : journalisée une fois
-    /// par minute, jamais comptée.
+    /// A request that passed without a challenge (`log_bypass`): logged once
+    /// per minute, never counted.
     pub fn bypass(
         &self,
         sec: u64,
@@ -498,8 +498,8 @@ impl Detector {
         );
     }
 
-    /// Le journal ne répète pas la même ligne plus d'une fois par minute ;
-    /// la suivante indique combien ont été tues.
+    /// The log does not repeat the same line more than once per minute;
+    /// the next one indicates how many were silenced.
     #[allow(clippy::too_many_arguments)]
     fn log_once(
         &self,
@@ -587,7 +587,7 @@ impl Detector {
         }
     }
 
-    /// Oublie les adresses ni bannies, ni récemment détectées.
+    /// Forgets addresses neither banned nor recently detected.
     pub fn purge(&self, sec: u64) {
         let period = self.ban.as_ref().map(|b| b.period).unwrap_or(0);
         self.offenders
