@@ -1,11 +1,11 @@
-//! Limiteur GCRA (« Generic Cell Rate Algorithm ») — le compteur lui-même.
+//! GCRA ("Generic Cell Rate Algorithm") limiter — the counter itself.
 //!
-//! Chaque clé a une « heure d'arrivée théorique » (TAT). Une requête de
-//! poids `w` avance la TAT de `w × T` (T = période / N) ; elle est acceptée
-//! tant que la TAT ne dépasse pas « maintenant + burst × T ». Avec
-//! `timeout`, une clé qui dépasse est en plus bloquée : chaque requête
-//! refusée pendant le blocage ne le prolonge pas, et `penalty` allonge le
-//! blocage des récidives récentes.
+//! Each key has a "theoretical arrival time" (TAT). A request of
+//! weight `w` advances the TAT by `w × T` (T = period / N); it is
+//! accepted as long as the TAT does not exceed "now + burst × T". With
+//! `timeout`, a key that exceeds is additionally blocked: each request
+//! denied during the block does not extend it, and `penalty` lengthens
+//! the block of recent recurrences.
 
 use std::time::{Duration, Instant};
 
@@ -15,24 +15,24 @@ use super::Quota;
 
 #[derive(Debug, Clone, Copy)]
 struct KeyState {
-    /// Heure d'arrivée théorique, en ns depuis `Limiter::start`.
+    /// Theoretical arrival time, in ns since `Limiter::start`.
     tat: u64,
-    /// Fin du blocage `timeout`, en ns depuis `Limiter::start`.
+    /// End of the `timeout` block, in ns since `Limiter::start`.
     blocked_until: u64,
-    /// Blocages déjà subis (pénalité progressive).
+    /// Blocks already taken (progressive penalty).
     strikes: u32,
-    /// Dernier blocage, en ns depuis `Limiter::start`.
+    /// Last block, in ns since `Limiter::start`.
     last_strike: u64,
 }
 
-/// Résultat d'une vérification.
+/// Result of a check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Allow { remaining: u32 },
     Deny { retry_after: Duration },
 }
 
-/// Un compteur (une configuration), partagé par tous les workers.
+/// A counter (one configuration), shared by all workers.
 #[derive(Debug)]
 pub struct Limiter {
     quota: Quota,
@@ -64,23 +64,23 @@ impl Limiter {
         self.start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
     }
 
-    #[allow(dead_code)] // tests et diagnostic ; le middleware pèse ses requêtes
+    #[allow(dead_code)] // tests and diagnostics; the middleware weights its requests
     pub fn check(&self, key: &str) -> Decision {
         self.check_at(key, self.now_ns())
     }
 
-    /// Requête de poids `weight` (coût × charge ; 1.0 = une requête).
+    /// Request of weight `weight` (cost × load; 1.0 = one request).
     pub fn check_weighted(&self, key: &str, weight: f64) -> Decision {
         self.check_weighted_at(key, self.now_ns(), weight)
     }
 
-    /// Cœur de l'algorithme, à horloge explicite (testable).
+    /// Core of the algorithm, with an explicit clock (testable).
     #[allow(dead_code)] // tests
     pub fn check_at(&self, key: &str, now: u64) -> Decision {
         self.check_weighted_at(key, now, 1.0)
     }
 
-    /// Durée du blocage d'une `strikes`-ième récidive.
+    /// Block duration of a `strikes`-th recurrence.
     fn block_for(&self, strikes: u32) -> u64 {
         if self.quota.penalty_factor <= 1 {
             return self.block_ns;
@@ -97,9 +97,9 @@ impl Limiter {
     }
 
     pub fn check_weighted_at(&self, key: &str, now: u64, weight: f64) -> Decision {
-        // Poids d'une requête en « temps de bucket ». Plafonné à la
-        // tolérance : un bucket plein laisse toujours passer une requête,
-        // même très chère ou sous forte charge.
+        // Request weight in "bucket time". Capped at the tolerance: a
+        // full bucket always lets a request through, even a very expensive
+        // one or under heavy load.
         let increment = ((self.emission_ns as f64) * weight.max(0.0))
             .round()
             .clamp(1.0, self.tolerance_ns.max(self.emission_ns) as f64)
@@ -122,8 +122,8 @@ impl Limiter {
         if allowed_from > now {
             let mut wait = allowed_from - now;
             if self.block_ns > 0 {
-                // Pénalité progressive : les récidives anciennes sont
-                // oubliées, les récentes allongent le blocage.
+                // Progressive penalty: old recurrences are forgotten,
+                // recent ones lengthen the block.
                 let forget = self
                     .quota
                     .penalty_forget
@@ -149,7 +149,7 @@ impl Limiter {
         Decision::Allow { remaining }
     }
 
-    /// Oublie les clés revenues à l'état neuf (ni dette, ni blocage).
+    /// Forgets keys back to a fresh state (no debt, no block).
     pub fn purge(&self) {
         let now = self.now_ns();
         let forget = self
@@ -160,13 +160,13 @@ impl Limiter {
         self.states.retain(|_, st| {
             st.tat > now
                 || st.blocked_until > now
-                // Une récidive récente doit être retenue pour la suivante.
+                // A recent recurrence must be kept for the next one.
                 || (st.strikes > 0 && now.saturating_sub(st.last_strike) <= forget)
         });
         self.states.shrink_to_fit();
     }
 
-    #[allow(dead_code)] // tests et diagnostic
+    #[allow(dead_code)] // tests and diagnostics
     pub fn tracked_keys(&self) -> usize {
         self.states.len()
     }

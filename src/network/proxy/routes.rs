@@ -13,12 +13,12 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tracing::warn;
 
-/// Valeur du cookie `name`, cherchée dans TOUTES les lignes `Cookie` de la
-/// requête. En HTTP/2, les navigateurs envoient une ligne par cookie
-/// (RFC 9113, § 8.2.3) : `headers().get(COOKIE)` ne lit que la première, et
-/// la session était perdue dès qu'un autre cookie (consentement d'une régie,
-/// statistiques…) arrivait avant `session_token`. Les autres cookies ne sont
-/// ni lus ni modifiés ici.
+/// Value of the `name` cookie, searched in ALL `Cookie` lines of the
+/// request. In HTTP/2, browsers send one line per cookie
+/// (RFC 9113, § 8.2.3): `headers().get(COOKIE)` reads only the first,
+/// and the session was lost as soon as another cookie (a consent manager,
+/// analytics…) arrived before `session_token`. Other cookies are neither
+/// read nor modified here.
 pub fn request_cookie<'a>(req: &'a crate::hyper_web::HttpRequest, name: &str) -> Option<&'a str> {
     req.headers()
         .get_all(crate::hyper_web::http::header::COOKIE)
@@ -31,8 +31,8 @@ pub fn request_cookie<'a>(req: &'a crate::hyper_web::HttpRequest, name: &str) ->
         })
 }
 
-/// Toutes les lignes `Cookie` réunies en une seule (`a=1; b=2`), telle qu'il
-/// faut la recopier sur une requête sortante en HTTP/1.1. None sans cookie.
+/// All `Cookie` lines joined into one (`a=1; b=2`), as it must be copied
+/// onto an outbound HTTP/1.1 request. None without a cookie.
 pub fn joined_cookie_header(req: &crate::hyper_web::HttpRequest) -> Option<String> {
     let parts: Vec<&str> = req
         .headers()
@@ -45,13 +45,12 @@ pub fn joined_cookie_header(req: &crate::hyper_web::HttpRequest) -> Option<Strin
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
-/// Ordre de recherche des routes, calculé au chargement.
+/// Route search order, computed at load time.
 ///
-/// PERF : lu à chaque requête par tous les workers. Un `RwLock` fait,
-/// même en lecture seule, une opération atomique sur un compteur partagé
-/// : à des centaines de milliers de requêtes/s sur des dizaines de cœurs,
-/// cette ligne de cache fait la navette entre eux. `ArcSwapOption` se lit
-/// sans écriture partagée.
+/// PERF: read on every request by all workers. An `RwLock` does, even in
+/// read-only, an atomic operation on a shared counter: at hundreds of
+/// thousands of requests/s across dozens of cores, that cache line
+/// ping-pongs between them. `ArcSwapOption` reads without shared writes.
 pub static ORDERED_ROUTE_IDX: Lazy<arc_swap::ArcSwapOption<Vec<usize>>> =
     Lazy::new(|| arc_swap::ArcSwapOption::from(None));
 
@@ -62,12 +61,12 @@ pub static ORDERED_ROUTE_IDX: Lazy<arc_swap::ArcSwapOption<Vec<usize>>> =
 pub static ORDERED_ROUTE_IDX_SRC: Lazy<std::sync::atomic::AtomicUsize> =
     Lazy::new(|| std::sync::atomic::AtomicUsize::new(0));
 
-/// Réinitialise le cache `ORDERED_ROUTE_IDX` — à appeler avant chaque
-/// test qui change les routes, pour éviter qu'un test ne pollue la
-/// visibilité des suivants (les tests s'exécutent en parallèle dans le
-/// même processus et partagent ce `static`).
+/// Resets the `ORDERED_ROUTE_IDX` cache — to call before each test that
+/// changes routes, to avoid one test polluting the visibility of the
+/// next (tests run in parallel in the same process and share this
+/// `static`).
 ///
-/// Utilisée par tests/helpers/routes.rs.
+/// Used by tests/helpers/routes.rs.
 #[allow(dead_code)]
 pub fn reset_routes_order_impl() {
     ORDERED_ROUTE_IDX.store(None);
@@ -726,8 +725,8 @@ pub async fn extract_username_for_tags(
 /// every call in this process — read directly from `crate::VERSION`/
 /// `crate::ID` rather than needing to be threaded through as
 /// parameters too.
-/// Échappe `& < > " '` pour insérer une donnée dans du HTML (texte ou
-/// valeur d'attribut entre guillemets).
+/// Escapes `& < > " '` to insert data into HTML (text or
+/// quoted attribute value).
 pub fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -750,9 +749,9 @@ pub fn substitute_proxyauth_tags(
 ) -> String {
     let mut out = content.to_string();
     if let Some(u) = username {
-        // Échappé : un nom de compte est une donnée, pas du HTML. Sans
-        // cela, un compte nommé `<script>…` exécutait du code dans toutes
-        // les pages qui affichent `{{ username }}` (XSS stockée).
+        // Escaped: an account name is data, not HTML. Without this, an
+        // account named `<script>…` would run code in every page that
+        // displays `{{ username }}` (stored XSS).
         let u = html_escape(u);
         out = out
             .replace("{{ username }}", &u)
