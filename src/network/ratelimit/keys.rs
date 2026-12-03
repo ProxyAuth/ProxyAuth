@@ -1,5 +1,5 @@
-//! Construction de la table des limiteurs (résolue une fois au démarrage)
-//! et des clés de comptage (IP, utilisateur, cookie).
+//! Building the limiter table (resolved once at startup)
+//! and the counting keys (IP, user, cookie).
 
 use std::{
     collections::HashMap,
@@ -19,25 +19,25 @@ use super::gcra::Limiter;
 use super::{Cap, CapPage, IMPLICIT_CEILING_FACTOR, Quota, RateLimitConfig, RateLimitKey};
 use crate::hyper_web::HttpResponse;
 
-// ─── Table des limiteurs (construite au démarrage) ───────────────────
+// ─── Limiter table (built at startup) ───────────────────
 
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub limiter: Arc<Limiter>,
     pub key: RateLimitKey,
-    /// Règles de coût compilées : (regex, méthodes, coût).
+    /// Compiled cost rules: (regex, methods, cost).
     pub costs: Arc<Vec<(Option<regex::Regex>, Vec<String>, u32)>>,
-    /// Mode `adaptive`.
+    /// `adaptive` mode.
     pub adaptive: Option<crate::network::ratelimit::config::AdaptiveConfig>,
-    /// Nom du cookie, pour `key: cookie`.
+    /// Cookie name, for `key: cookie`.
     pub cookie: Option<Arc<str>>,
-    /// Plafond par IP (`ip_ceiling`), vérifié avant la clé.
+    /// Per-IP ceiling (`ip_ceiling`), checked before the key.
     pub ceiling: Option<Arc<Limiter>>,
 }
 
 impl Entry {
-    /// Coût de la requête (première règle de `costs` qui correspond, sinon
-    /// 1), divisé par le facteur de charge (`adaptive`).
+    /// Request cost (first matching `costs` rule, otherwise
+    /// 1), divided by the load factor (`adaptive`).
     pub fn weight(&self, method: &str, path: &str) -> (f64, u32, f64) {
         let cost = self
             .costs
@@ -62,31 +62,31 @@ impl Entry {
 
 #[derive(Debug, Clone)]
 pub struct RouteLimits {
-    /// `None` : bloc limité aux chemins de connexion (`auth` seul).
+    /// `None`: block limited to the login paths (`auth` only).
     pub general: Option<Entry>,
     pub auth: Option<Entry>,
 }
 
-/// Limiteurs par route, résolus une fois à partir de `routes.yml`.
+/// Limiters per route, resolved once from `routes.yml`.
 ///
-/// Les routes d'un même groupe `vhosts:` portent la même configuration
-/// héritée : elles partagent donc le même [`Limiter`] — un seul compteur
-/// pour tout le vhost. Une route qui définit sa propre configuration a
-/// le sien.
+/// Routes of the same `vhosts:` group carry the same inherited
+/// configuration: they therefore share the same [`Limiter`] — a single counter
+/// for the whole vhost. A route that defines its own configuration has
+/// its own.
 #[derive(Debug, Default)]
 pub struct RateLimiters {
-    /// Index de route → limites.
+    /// Route index → limits.
     by_route: Vec<Option<RouteLimits>>,
-    /// Index de route → plafond global (`bandwidth_max`).
+    /// Route index → global ceiling (`bandwidth_max`).
     caps_by_route: Vec<Option<Arc<Cap>>>,
-    /// Tous les compteurs distincts (pour la purge et le résumé).
+    /// All the distinct counters (for the purge and the summary).
     all: Vec<Arc<Limiter>>,
 }
 
 impl RateLimiters {
-    /// Construit la table. Une configuration invalide est refusée avec un
-    /// message citant la route : mieux vaut ne pas démarrer que de servir
-    /// un vhost qu'on croit protégé et qui ne l'est pas.
+    /// Builds the table. An invalid configuration is refused with a
+    /// message citing the route: better not to start than to serve
+    /// a vhost we believe protected and which is not.
     pub fn from_routes(routes: &[RouteRule]) -> Result<Self, String> {
         let mut shared: HashMap<(Vec<String>, String), Arc<Limiter>> = HashMap::new();
         let mut all = Vec::new();
@@ -104,9 +104,9 @@ impl RateLimiters {
                     rule.prefix, rule.vhost
                 )
             })?;
-            // Portée du compteur : le groupe `vhosts:` dont le bloc est
-            // hérité (compteur partagé par ses routes), ou la route
-            // elle-même quand elle a écrit son propre bloc.
+            // Counter scope: the `vhosts:` group the block is
+            // inherited from (counter shared by its routes), or the route
+            // itself when it wrote its own block.
             let scope = match group {
                 Some(g) => format!("group#{g}"),
                 None => format!("route#{index}"),
@@ -153,7 +153,7 @@ impl RateLimiters {
                 (false, None) => None,
             };
             let ceiling = match cfg.ip_ceiling.as_deref() {
-                // `cookie_ip` sans plafond écrit : plafond implicite.
+                // `cookie_ip` without a written ceiling: implicit ceiling.
                 None if cfg.key == RateLimitKey::CookieIp => {
                     let q = Quota {
                         count: quota.count.saturating_mul(IMPLICIT_CEILING_FACTOR),
@@ -250,10 +250,10 @@ impl RateLimiters {
                 continue;
             };
             let group = cfg.inherited_from_group;
-            // Un bloc qui ne contient que `auth:` limite les chemins de
-            // connexion sans limiter les routes elles-mêmes. Un bloc vide
-            // (ni limite générale ni `auth`) reste une erreur : il ne
-            // protégerait rien, ce qui n'est sûrement pas l'intention.
+            // A block containing only `auth:` limits the login
+            // paths without limiting the routes themselves. An empty block
+            // (neither a general limit nor `auth`) remains an error: it would not
+            // protect anything, which is surely not the intention.
             let general = if cfg.has_general_limit() {
                 Some(make(index, rule, cfg, group, "")?)
             } else if cfg.auth.is_some() {
@@ -285,8 +285,8 @@ impl RateLimiters {
             by_route.push(Some(RouteLimits { general, auth }));
         }
 
-        // Plafonds globaux : un par groupe `vhosts:` (routes qui héritent),
-        // ou par route qui écrit le sien.
+        // Global ceilings: one per `vhosts:` group (routes that inherit),
+        // or per route that writes its own.
         let mut caps: HashMap<String, Arc<Cap>> = HashMap::new();
         let mut caps_by_route = Vec::with_capacity(routes.len());
         for (index, rule) in routes.iter().enumerate() {
@@ -363,10 +363,10 @@ impl RateLimiters {
         self.all.is_empty()
     }
 
-    /// Plafond global applicable : celui de la route, sinon (chemin
-    /// qu'aucune route ne sert) celui du vhost. Les défis ACME n'y sont
-    /// jamais soumis : un renouvellement de certificat ne doit pas échouer
-    /// parce que le site est saturé.
+    /// Applicable global ceiling: the route's one, otherwise (a path
+    /// that no route serves) the vhost's one. ACME challenges are never
+    /// submitted to it: a certificate renewal must not fail
+    /// because the site is saturated.
     pub fn resolve_cap(
         &self,
         routes: &[RouteRule],
@@ -388,12 +388,12 @@ impl RateLimiters {
         self.caps_by_route
             .get(idx)?
             .as_ref()
-            // Chemin exclu : ni plafonné, ni compté.
+            // Excluded path: neither capped nor counted.
             .filter(|c| !c.excludes(path))
     }
 
-    /// Lance la purge périodique des clés inactives (sur le runtime
-    /// courant). Sans elle, chaque IP jamais revue resterait en mémoire.
+    /// Starts the periodic purge of inactive keys (on the current
+    /// runtime). Without it, every IP never seen again would remain in memory.
     pub fn spawn_purge(self: &Arc<Self>, every: Duration) {
         let weak: Weak<Self> = Arc::downgrade(self);
         if let Ok(h) = tokio::runtime::Handle::try_current() {
@@ -411,7 +411,7 @@ impl RateLimiters {
         }
     }
 
-    /// Lignes de résumé pour le démarrage.
+    /// Summary lines for the startup.
     pub fn describe(routes: &[RouteRule]) -> Vec<String> {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
@@ -463,14 +463,14 @@ impl RateLimiters {
         out
     }
 
-    /// Limite applicable à cette requête : celle de la route qui la
-    /// servira, sinon (chemins propres à ProxyAuth comme `/auth`) celle
-    /// du vhost.
+    /// Limit applicable to this request: the one of the route that will serve it,
+    /// otherwise (ProxyAuth-specific paths like `/auth`) the
+    /// vhost's one.
     pub fn resolve(&self, routes: &[RouteRule], path: &str, host: Option<&str>) -> Option<&Entry> {
         let idx = match_route_idx(path, host, routes)
-            // Chemin qu'aucune route ne sert sur ce vhost (`/auth`…) : la
-            // limite du vhost, c'est-à-dire celle héritée de son groupe
-            // `vhosts:` — pas celle qu'une route a fixée pour son seul chemin.
+            // Path that no route serves on this vhost (`/auth`…): the
+            // vhost's limit, i.e. the one inherited from its
+            // `vhosts:` group — not the one a route set for its own path only.
             .or_else(|| {
                 let r = find_vhost_route(host, routes)?;
                 routes
@@ -483,10 +483,10 @@ impl RateLimiters {
                     })
                     .or_else(|| routes.iter().position(|x| std::ptr::eq(x, r)))
             })
-            // Hôte sans vhost dédié, chemin propre à ProxyAuth (`/auth`…) :
-            // première route « catch-all » limitée. Un autre chemin qu'aucune
-            // route ne sert (sonde sur `/`, 404) ne consomme le quota de
-            // personne — une route sans `vhost` ne limite que son préfixe.
+            // Host without a dedicated vhost, ProxyAuth-specific path (`/auth`…):
+            // first "catch-all" limited route. Another path that no
+            // route serves (probe on `/`, 404) consumes no one's quota
+            // — a route without a `vhost` only limits its own prefix.
             .or_else(|| {
                 super::AUTH_PATHS.contains(&path).then_some(())?;
                 routes
@@ -502,10 +502,10 @@ impl RateLimiters {
     }
 }
 
-// ─── Clés de comptage ─────────────────────────────────────────────────
+// ─── Counting keys ─────────────────────────────────────────────────
 
-/// Utilisateur du jeton présenté (Bearer, sinon cookie de session), s'il
-/// est valide.
+/// User of the presented token (Bearer, else session cookie), if
+/// it is valid.
 fn token_user(req: &ServiceRequest, state: &AppState, ip: &str) -> Option<String> {
     let from_bearer = req
         .headers()
@@ -529,8 +529,8 @@ pub fn key_for(req: &ServiceRequest, state: &AppState, entry: &Entry, ip: &str) 
                 .and_then(|name| req.cookie(name))
                 .map(|c| c.value().to_string());
             let key = cookie_key(value.as_deref(), ip);
-            // cookie_ip : la même session depuis une autre IP est un autre
-            // compteur. Sans cookie, `cookie_key` a déjà rendu l'IP seule.
+            // cookie_ip: the same session from another IP is a different
+            // counter. Without a cookie, `cookie_key` already returned the IP alone.
             return if entry.key == RateLimitKey::CookieIp && key != ip {
                 format!("{key}|ip:{ip}")
             } else {
@@ -542,8 +542,8 @@ pub fn key_for(req: &ServiceRequest, state: &AppState, entry: &Entry, ip: &str) 
     compose_key(entry.key, user.as_deref(), ip)
 }
 
-/// Clé pour `key: cookie` : l'empreinte de la valeur (jamais la valeur
-/// elle-même, qui peut être un identifiant de session), sinon l'IP.
+/// Key for `key: cookie`: the fingerprint of the value (never the value
+/// itself, which may be a session identifier), otherwise the IP.
 fn cookie_key(value: Option<&str>, ip: &str) -> String {
     match value.map(str::trim).filter(|v| !v.is_empty()) {
         Some(v) => {
@@ -554,7 +554,7 @@ fn cookie_key(value: Option<&str>, ip: &str) -> String {
     }
 }
 
-/// Nom de cookie acceptable (RFC 6265 : un « token » HTTP).
+/// Acceptable cookie name (RFC 6265: an HTTP "token").
 fn valid_cookie_name(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -562,9 +562,9 @@ fn valid_cookie_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
-/// La clé du compteur, à partir de l'utilisateur (s'il y en a un) et de
-/// l'IP. Les préfixes séparent les espaces de clés : un nom d'utilisateur
-/// ne peut jamais tomber sur la clé d'une IP, ni l'inverse.
+/// The counter key, from the user (if there is one) and the
+/// IP. The prefixes separate the key spaces: a username
+/// can never fall on an IP's key, nor the reverse.
 fn compose_key(kind: RateLimitKey, user: Option<&str>, ip: &str) -> String {
     match (kind, user) {
         (RateLimitKey::Ip | RateLimitKey::Cookie | RateLimitKey::CookieIp, _) | (_, None) => {
@@ -575,7 +575,7 @@ fn compose_key(kind: RateLimitKey, user: Option<&str>, ip: &str) -> String {
     }
 }
 
-/// Réponse 429 (même corps JSON que l'ancien limiteur).
+/// 429 response (same JSON body as the old limiter).
 pub fn too_many_requests(retry_after: Duration, quota: Quota) -> HttpResponse {
     let secs = retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0);
     HttpResponse::TooManyRequests()
@@ -589,7 +589,7 @@ pub fn too_many_requests(retry_after: Duration, quota: Quota) -> HttpResponse {
         ))
 }
 
-// ─── Tests (clés, composition, plafond) ──────────────────────────────
+// ─── Tests (keys, composition, ceiling) ──────────────────────────────
 
 #[cfg(test)]
 mod keys_tests {
