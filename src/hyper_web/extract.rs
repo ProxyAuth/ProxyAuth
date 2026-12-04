@@ -1,4 +1,4 @@
-//! Extracteurs d'arguments de handler : `HttpRequest`, `web::Data<T>`,
+//! Handler argument extractors: `HttpRequest`, `web::Data<T>`,
 //! `web::Bytes`, `web::Json<T>`, `web::Form<T>`, `web::Query<T>`.
 
 use super::body::{Body, to_bytes_limited};
@@ -13,7 +13,7 @@ use std::io::Read;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-/// Corps de la requête, consommable une seule fois.
+/// Request body, consumable only once.
 pub struct Payload(Option<Body>);
 
 impl Payload {
@@ -28,16 +28,16 @@ impl Payload {
     }
 }
 
-/// Même forme que `actix_web::FromRequest` : la future renvoyée ne
-/// borrowe ni la requête ni le corps (le corps est *pris* de `payload`
-/// de façon synchrone).
+/// Same shape as `actix_web::FromRequest`: the returned future
+/// borrows neither the request nor the body (the body is *taken* from
+/// `payload` synchronously).
 pub trait FromRequest: Sized + 'static {
     type Error: Into<Error>;
     type Future: std::future::Future<Output = Result<Self, Self::Error>> + 'static;
 
     fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future;
 
-    /// Variante pratique : extraction seule depuis la requête.
+    /// Convenient variant: extraction from the request alone.
     fn extract(req: &HttpRequest) -> Self::Future {
         Self::from_request(req, &mut Payload::empty())
     }
@@ -45,7 +45,7 @@ pub trait FromRequest: Sized + 'static {
 
 type ExtractFuture<T> = LocalBoxFuture<'static, Result<T, Error>>;
 
-// ─── Erreurs d'extraction ────────────────────────────────────────────
+// ─── Extraction errors ──────────────────────────────────────────────
 
 #[derive(Debug)]
 pub enum PayloadError {
@@ -106,9 +106,9 @@ fn extract_err(status: StatusCode, msg: impl Into<String>) -> Error {
     .into()
 }
 
-// ─── Configuration ───────────────────────────────────────────────────
+// ─── Configuration ──────────────────────────────────────────────────
 
-/// Limite de taille du corps (`App::app_data(web::PayloadConfig::new(n))`).
+/// Body size limit (`App::app_data(web::PayloadConfig::new(n))`).
 #[derive(Debug, Clone, Copy)]
 pub struct PayloadConfig {
     limit: usize,
@@ -126,7 +126,7 @@ impl PayloadConfig {
 
 impl Default for PayloadConfig {
     fn default() -> Self {
-        // Même défaut qu'actix.
+        // Same default as actix.
         PayloadConfig { limit: 262_144 }
     }
 }
@@ -134,9 +134,9 @@ impl Default for PayloadConfig {
 const JSON_LIMIT: usize = 2_097_152;
 const FORM_LIMIT: usize = 16_384;
 
-/// Lit le corps en mémoire, décompresse selon `Content-Encoding`
-/// (comme le faisait actix) et applique `limit` avant ET après
-/// décompression.
+/// Reads the body in memory, decompresses according to `Content-Encoding`
+/// (as actix did) and applies `limit` both before AND after
+/// decompression.
 pub(crate) async fn read_body(
     req: HttpRequest,
     body: Option<Body>,
@@ -195,7 +195,7 @@ fn decode_body(raw: Bytes, encoding: &str, limit: usize) -> Result<Bytes, Error>
     }
 }
 
-// ─── Implémentations ─────────────────────────────────────────────────
+// ─── Implementations ────────────────────────────────────────────────
 
 impl FromRequest for HttpRequest {
     type Error = Error;
@@ -249,7 +249,7 @@ impl<T: FromRequest> FromRequest for Option<T> {
 
 // ─── web::Data ───────────────────────────────────────────────────────
 
-/// État applicatif partagé (`Arc`), identique à `actix_web::web::Data`.
+/// Shared application state (`Arc`), identical to `actix_web::web::Data`.
 #[derive(Debug, Default)]
 pub struct Data<T: ?Sized>(Arc<T>);
 

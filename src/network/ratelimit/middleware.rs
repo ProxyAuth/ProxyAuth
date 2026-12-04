@@ -1,5 +1,5 @@
-//! Middleware hyper de limitation de débit (`VhostRateLimit`) et réponse
-//! 503 de plafond global (`bandwidth_max`).
+//! hyper rate-limiting middleware (`VhostRateLimit`) and the 503
+//! response of the global ceiling (`bandwidth_max`).
 
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ use crate::network::proxy::{client_ip, request_host};
 use super::gcra::Decision;
 use super::keys::{RateLimiters, too_many_requests};
 
-/// La page de surplus de `bandwidth_max`.
+/// The surplus page of `bandwidth_max`.
 fn over_capacity_response(cap: &super::cap::Cap) -> HttpResponse {
     HttpResponse::ServiceUnavailable()
         .insert_header((header::CONTENT_TYPE, cap.page.content_type.as_str()))
@@ -23,7 +23,7 @@ fn over_capacity_response(cap: &super::cap::Cap) -> HttpResponse {
         .body(cap.page.body())
 }
 
-/// Route sans `ratelimit` mais avec `bandwidth_max` : seul le plafond.
+/// Route without `ratelimit` but with `bandwidth_max`: only the ceiling.
 fn over_capacity_or_next(
     cap: Arc<super::cap::Cap>,
     req: ServiceRequest,
@@ -44,7 +44,7 @@ fn over_capacity_or_next(
     }
 }
 
-/// Middleware de limitation de débit, à enregistrer avec
+/// Rate-limiting middleware, to register with
 /// `App::wrap(VhostRateLimit { .. })`.
 pub struct VhostRateLimit {
     pub state: Data<AppState>,
@@ -80,20 +80,20 @@ impl Middleware for VhostRateLimit {
         };
 
         let Some(ip) = client_ip(req.request(), &state.config) else {
-            // Sans IP on ne peut pas compter : on refuse plutôt que de
-            // laisser passer sans limite.
+            // Without an IP we cannot count: refuse rather than let it
+            // pass unlimited.
             let res = HttpResponse::InternalServerError().body("Unable to determine client IP");
             return Box::pin(async move { Ok(req.into_response(res)) });
         };
         let ip_addr = ip;
         let ip = ip.to_string();
-        // Le plafond global ne concerne pas les adresses exemptées.
+        // The global ceiling does not concern exempted addresses.
         let cap = cap.filter(|c| c.applies_to(Some(ip_addr)));
-        // Poids de la requête : son coût (`costs`), divisé par le facteur
-        // de charge (`adaptive`). 1.0 pour une requête ordinaire au calme.
+        // Weight of the request: its cost (`costs`), divided by the
+        // load factor (`adaptive`). 1.0 for an ordinary request at rest.
         let (weight, cost, load_factor) = entry.weight(req.method().as_str(), req.path());
-        // Plafond par IP d'abord : quelles que soient les clés présentées,
-        // une adresse ne dépasse jamais ce débit.
+        // Per-IP ceiling first: whatever keys are presented, an address
+        // never exceeds this rate.
         let (key, decision, quota) = match &entry.ceiling {
             Some(c) => match c.check_weighted(&ip, weight) {
                 Decision::Allow { .. } => {
@@ -111,9 +111,9 @@ impl Middleware for VhostRateLimit {
         };
 
         match decision {
-            // Le plafond global ne compte que les requêtes que la limite
-            // par client aurait laissées passer : un client déjà refusé ne
-            // consomme pas la capacité des autres.
+            // The global ceiling only counts the requests the per-client
+            // limit would have let through: an already-refused client
+            // does not consume the capacity of the others.
             Decision::Allow { .. }
                 if cap
                     .as_ref()

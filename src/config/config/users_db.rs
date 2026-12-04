@@ -151,41 +151,41 @@ pub struct VhostGroup {
     #[serde(default, rename = "discovery-csp", alias = "discovery_csp")]
     pub discovery_csp: Option<crate::network::security_headers::DiscoveryCsp>,
 
-    /// Réglages `internal_cache` du vhost (voir
+    /// `internal_cache` settings of the vhost (see
     /// `RouteRule::internal_cache`).
     #[serde(default)]
     pub internal_cache: Option<crate::config::internal_cache::InternalCacheConfig>,
 
-    /// Cache des réponses du backend (voir `network::backend_cache`).
-    /// `true`, `false` ou un bloc. Hérité du groupe `vhosts:`.
+    /// Backend response cache (see `network::backend_cache`).
+    /// `true`, `false` or a block. Inherited from the `vhosts:` group.
     #[serde(default)]
     pub cache_backend: Option<crate::network::backend_cache::BackendCacheConfig>,
 
-    /// Plafond global de requêtes par seconde, tous clients confondus ; le
-    /// surplus reçoit une page statique (voir `network::ratelimit`). Aussi
-    /// accepté : `bandwith_max`.
+    /// Global ceiling of requests per second, all clients combined; the
+    /// surplus receives a static page (see `network::ratelimit`). Also
+    /// accepted: `bandwith_max`.
     #[serde(default, alias = "bandwith_max")]
     pub bandwidth_max: Option<crate::network::ratelimit::BandwidthMax>,
 
-    /// Anti-bot par preuve de travail (voir `network::antibot`). Hérité du
-    /// groupe `vhosts:`.
+    /// Anti-bot by proof of work (see `network::antibot`). Inherited
+    /// from the `vhosts:` group.
     #[serde(default)]
     pub antibot: Option<crate::network::antibot::AntiBotConfig>,
 
-    /// Relais WebSocket pour les routes du vhost (voir
+    /// WebSocket relay for the vhost's routes (see
     /// `RouteRule::forward_websocket`).
     #[serde(default)]
     pub forward_websocket: Option<bool>,
 
-    /// Limitation de débit du vhost (voir `RouteRule::ratelimit`).
+    /// Rate limiting of the vhost (see `RouteRule::ratelimit`).
     #[serde(default)]
     pub ratelimit: Option<crate::network::ratelimit::RateLimitConfig>,
 
-    /// Port d'écoute du vhost (voir `RouteRule::port`).
+    /// Listen port of the vhost (see `RouteRule::port`).
     #[serde(default)]
     pub port: Option<u16>,
 
-    /// Protocole HTTP du vhost (voir `RouteRule::protocol`).
+    /// HTTP protocol of the vhost (see `RouteRule::protocol`).
     #[serde(default)]
     pub protocol: Option<crate::network::vhost_listen::HttpProtocol>,
 
@@ -399,8 +399,8 @@ impl RouteConfig {
                     route.streaming = group.streaming;
                 }
                 if route.ratelimit.is_none() {
-                    // Hérité : le compteur est partagé par les routes du
-                    // groupe. Un bloc écrit sur la route garde le sien.
+                    // Inherited: the counter is shared by the routes of
+                    // the group. A block written on the route keeps its own.
                     route.ratelimit = group.ratelimit.clone().map(|mut c| {
                         c.inherited_from_group = Some(group_index);
                         c
