@@ -1,5 +1,5 @@
-//! Plafond global `bandwidth_max` : un compteur unique pour tout le vhost,
-//! la page servie au surplus, et la détermination des adresses soumises.
+//! Global ceiling `bandwidth_max`: a single counter for the whole vhost,
+//! the page served to the surplus, and the determination of subject addresses.
 
 use std::{
     path::PathBuf,
@@ -9,7 +9,7 @@ use std::{
 
 use super::Limiter;
 
-/// Un plafond global : son compteur et la page servie au surplus.
+/// A global ceiling: its counter and the page served to the surplus.
 #[derive(Debug)]
 pub struct Cap {
     pub limiter: Arc<Limiter>,
@@ -21,15 +21,14 @@ pub struct Cap {
 }
 
 impl Cap {
-    /// Le chemin est exclu du plafond (une regex de `exclude` y correspond).
+    /// The path is excluded from the ceiling (an `exclude` regex matches it).
     pub fn excludes(&self, path: &str) -> bool {
         self.exclude.iter().any(|re| re.is_match(path))
     }
 
-    /// Le plafond s'applique-t-il à ce client ? Les adresses de
-    /// `ip_nofiltered` passent toujours, sans être comptées ; sinon celles
-    /// de `ip_filtered` (toutes si la liste est vide). Sans IP connue, le
-    /// plafond s'applique.
+    /// Does the ceiling apply to this client? `ip_nofiltered` addresses
+    /// always pass, without being counted; otherwise those of `ip_filtered`
+    /// (all if the list is empty). Without a known IP, the ceiling applies.
     pub fn applies_to(&self, ip: Option<std::net::IpAddr>) -> bool {
         let Some(ip) = ip else { return true };
         if self.nofiltered.iter().any(|n| n.contains(&ip)) {
@@ -39,7 +38,7 @@ impl Cap {
     }
 }
 
-/// Une adresse ou un réseau CIDR (`10.0.0.1`, `192.168.0.0/24`, `::1`,
+/// An address or a CIDR network (`10.0.0.1`, `192.168.0.0/24`, `::1`,
 /// `fe80::/64`).
 pub fn parse_net(entry: &str) -> Result<crate::network::ipnet::IpNet, String> {
     let e = entry.trim();
@@ -55,9 +54,9 @@ pub fn parse_net(entry: &str) -> Result<crate::network::ipnet::IpNet, String> {
         })
 }
 
-/// La page de surplus, gardée en mémoire et relue si le fichier change
-/// (vérifié au plus toutes les 5 s) : elle est servie précisément quand
-/// le serveur est le plus chargé.
+/// The surplus page, kept in memory and re-read if the file changes
+/// (checked at most every 5 s): it is served precisely when the server
+/// is most loaded.
 #[derive(Debug)]
 pub struct CapPage {
     path: PathBuf,
@@ -96,9 +95,9 @@ impl CapPage {
     }
 }
 
-/// Construit un plafond avec un compteur déjà instancié (le construteur
-/// pousse ce compteur dans la liste de purge — il ne faut donc pas
-/// l'instancier ici deux fois).
+/// Builds a ceiling with an already-instantiated counter (the constructor
+/// pushes this counter into the purge list — it must not be instantiated
+/// twice here).
 pub fn build_cap_with_limiter(
     limiter: Arc<Limiter>,
     page: Arc<CapPage>,

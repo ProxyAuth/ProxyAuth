@@ -1,6 +1,6 @@
-//! Erreurs converties en réponses HTTP — même modèle qu'actix :
-//! tout type implémentant [`ResponseError`] se convertit en [`Error`],
-//! qui sait produire sa propre réponse.
+//! Errors converted to HTTP responses — same model as actix:
+//! any type implementing [`ResponseError`] converts to [`Error`],
+//! which knows how to produce its own response.
 
 use super::http::StatusCode;
 use super::http::header::{CONTENT_TYPE, HeaderValue};
@@ -59,7 +59,7 @@ impl<T: ResponseError + 'static> From<T> for Error {
     }
 }
 
-// ─── Conversions usuelles (mêmes statuts qu'actix) ──────────────────
+// ─── Usual conversions (same statuses as actix) ─────────────────────
 
 impl ResponseError for std::io::Error {}
 
@@ -101,15 +101,15 @@ impl ResponseError for Box<dyn std::error::Error> {}
 impl ResponseError for Box<dyn std::error::Error + Send + Sync> {}
 impl ResponseError for anyhow::Error {}
 
-// ─── InternalError ───────────────────────────────────────────────────
+// ─── InternalError ──────────────────────────────────────────────────
 
 enum InternalErrorType {
     Status(StatusCode),
     Response(RefCell<Option<HttpResponse>>),
 }
 
-/// Erreur portant un message et, soit un statut, soit une réponse
-/// déjà construite (`InternalError::from_response`).
+/// Error carrying a message and, either a status, or an already-built
+/// response (`InternalError::from_response`).
 pub struct InternalError<T> {
     cause: T,
     status: InternalErrorType,

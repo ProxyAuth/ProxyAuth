@@ -598,7 +598,7 @@ mod tests {
             .unwrap();
         });
 
-        // Laisser le serveur démarrer
+        // Let the server start up
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
         (local_addr, handle)
     }

@@ -215,7 +215,7 @@ pub fn validate_csrf_token(
         }
     }
 
-    // Accès aux headers par &str (historique : évitait le conflit http 0.2 vs 1.x du temps d.actix)
+    // Access headers via &str (historical: avoided the http 0.2 vs 1.x conflict from the actix era)
     let content_type = req
         .headers()
         .get("content-type")
@@ -346,7 +346,7 @@ pub fn inject_csrf_token(
     const P1: &[u8] = b"{{ csrf_token }}";
     const P2: &[u8] = b"{{csrf_token}}";
 
-    // Utiliser &str pour accéder au HeaderMap hyper — évite le conflit CONTENT_TYPE
+    // Use &str to access the hyper HeaderMap — avoids the CONTENT_TYPE conflict
     let ct = headers
         .get("content-type")
         .and_then(|v| v.to_str().ok())

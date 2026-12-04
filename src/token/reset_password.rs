@@ -140,8 +140,8 @@ pub async fn reset_password_route(
         match set_user_password("/etc/proxyauth/config/config.json", &username, &hash) {
             Ok(updated) => updated,
             Err(e) => {
-                // Le détail (chemin, erreur système) reste dans le journal :
-                // il n'a rien à faire dans une réponse à un client.
+                // The details (path, system error) stay in the log:
+                // they have no place in a client-facing response.
                 tracing::error!("password reset: updating config.json failed: {e}");
                 return HttpResponse::InternalServerError()
                     .append_header(("server", "ProxyAuth"))

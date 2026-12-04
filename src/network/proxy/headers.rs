@@ -454,7 +454,7 @@ pub async fn check_backend_session(
     };
 
     let mut request_builder = Request::builder().method(Method::GET).uri(&uri);
-    // Toutes les lignes Cookie, réunies (HTTP/2 en envoie une par cookie).
+    // All Cookie lines joined (HTTP/2 sends one per cookie).
     if let Some(cookie_header) = joined_cookie_header(req) {
         // Same cross-crate `http` type mismatch as in
         // `proxy_to_redirect_protect_target` — actix_web's

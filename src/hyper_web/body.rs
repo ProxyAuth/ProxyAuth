@@ -181,7 +181,7 @@ impl http_body::Body for Body {
     }
 }
 
-/// Lit un corps complet en mémoire (équivalent de `actix_web::body::to_bytes`).
+/// Reads a complete body into memory (equivalent of `actix_web::body::to_bytes`).
 pub async fn to_bytes(body: Body) -> Result<Bytes, BoxError> {
     match body.inner {
         Inner::None => Ok(Bytes::new()),
@@ -196,7 +196,7 @@ pub async fn to_bytes(body: Body) -> Result<Bytes, BoxError> {
     }
 }
 
-/// Comme [`to_bytes`] mais refuse au-delà de `limit` octets.
+/// Like [`to_bytes`] but rejects bodies beyond `limit` bytes.
 pub async fn to_bytes_limited(body: Body, limit: usize) -> Result<Result<Bytes, BoxError>, ()> {
     match body.inner {
         Inner::None => Ok(Ok(Bytes::new())),

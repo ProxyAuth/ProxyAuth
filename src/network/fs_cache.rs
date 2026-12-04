@@ -89,25 +89,25 @@ struct ContentWeighter;
 
 impl Weighter<PathBuf, ContentEntry> for ContentWeighter {
     fn weight(&self, key: &PathBuf, val: &ContentEntry) -> u64 {
-        // Le chemin compte aussi : un très grand nombre de petits
-        // fichiers ne doit pas contourner le budget.
+        // The path counts too: a very large number of small files
+        // should not bypass the budget.
         val.file.len + key.as_os_str().len() as u64 + 64
     }
 }
 
-/// Un cache de contenus de fichiers, avec son propre budget mémoire.
+/// A file contents cache, with its own memory budget.
 ///
-/// Il y en a un global (`internal_cache.max_memory` de config.json) et,
-/// pour chaque vhost qui fixe son propre `max_memory` dans routes.yml,
-/// un cache à lui (partagé par les routes du vhost).
+/// There is one global one (`internal_cache.max_memory` from config.json)
+/// and, for each vhost that sets its own `max_memory` in routes.yml,
+/// a dedicated cache (shared by the vhost's routes).
 pub struct FileCache {
     contents: Cache<PathBuf, ContentEntry, ContentWeighter>,
 }
 
 impl FileCache {
     pub fn with_budget(budget: u64) -> Self {
-        // Estimation du nombre d'entrées pour dimensionner les tables : on
-        // suppose des fichiers de ~16 Ko en moyenne, borné.
+        // Estimate the number of entries to size the tables: assume
+        // ~16 KiB files on average, bounded.
         let estimated = (budget / (16 * 1024)).clamp(64, 65_536) as usize;
         FileCache {
             contents: Cache::with_weighter(estimated, budget.max(1), ContentWeighter),
@@ -115,27 +115,26 @@ impl FileCache {
     }
 }
 
-/// Tous les caches de fichiers, résolus au démarrage.
+/// All file caches, resolved at startup.
 struct FilePools {
     global: Option<Arc<FileCache>>,
-    /// vhost → (budget, cache). Une route qui fixe un `max_memory`
-    /// différent de son groupe a son propre cache.
+    /// vhost → (budget, cache). A route that sets a `max_memory`
+    /// different from its group has its own cache.
     by_vhost: std::collections::HashMap<Vec<String>, Vec<(u64, Arc<FileCache>)>>,
 }
 
 static POOLS: std::sync::OnceLock<FilePools> = std::sync::OnceLock::new();
 
-/// Sans `init` (tests) : un cache global au budget par défaut.
+/// Without `init` (tests): a global cache at the default budget.
 static DEFAULT_POOL: Lazy<Arc<FileCache>> =
     Lazy::new(|| Arc::new(FileCache::with_budget(BYTES_BUDGET)));
 
-/// Crée les caches de fichiers. À appeler une fois au démarrage, après
-/// le chargement des routes.
+/// Creates the file caches. Call once at startup, after loading routes.
 ///
-/// Le cache global n'existe que si `internal_cache.enabled` vaut `true`
-/// dans config.json ; un vhost qui active le cache sans fixer son propre
-/// `max_memory` utilise ce budget global (le cache est alors créé pour
-/// lui). Chaque `max_memory` de vhost s'ajoute au budget global.
+/// The global cache exists only if `internal_cache.enabled` is `true`
+/// in config.json; a vhost that enables the cache without setting its own
+/// `max_memory` uses this global budget (the cache is then created for
+/// it). Each vhost `max_memory` is added to the global budget.
 pub fn init(
     global: &crate::config::internal_cache::InternalCacheConfig,
     routes: &[crate::config::config::RouteRule],
@@ -186,8 +185,8 @@ impl FilePools {
     }
 }
 
-/// Le cache de fichiers d'une route : le sien (`max_memory` de son
-/// vhost), sinon le global. `None` s'il n'y en a aucun.
+/// A route's file cache: its own (`max_memory` from its vhost),
+/// otherwise the global one. `None` if there is none.
 pub fn pool_for(rule: Option<&crate::config::config::RouteRule>) -> Option<Arc<FileCache>> {
     match POOLS.get() {
         Some(p) => p.pick(rule),
@@ -195,7 +194,7 @@ pub fn pool_for(rule: Option<&crate::config::config::RouteRule>) -> Option<Arc<F
     }
 }
 
-/// Résultat mémorisé d'un `canonicalize` ou d'un `metadata`.
+/// Memorized result of a `canonicalize` or `metadata`.
 #[derive(Clone)]
 enum PathInfo {
     Resolved(PathBuf),
@@ -225,7 +224,7 @@ fn to_error(kind: io::ErrorKind, msg: &str) -> io::Error {
     io::Error::new(kind, msg.to_string())
 }
 
-/// `tokio::fs::canonicalize`, mémorisé.
+/// `tokio::fs::canonicalize`, memorized.
 pub async fn canonicalize(path: &Path) -> io::Result<PathBuf> {
     let key = PathKey::Canonical(path.to_path_buf());
     if let Some(e) = PATHS.get(&key) {
@@ -252,7 +251,7 @@ pub async fn canonicalize(path: &Path) -> io::Result<PathBuf> {
     res
 }
 
-/// `(is_file, is_dir)` d'un chemin, mémorisé.
+/// `(is_file, is_dir)` of a path, memorized.
 pub async fn kind(path: &Path) -> io::Result<(bool, bool)> {
     let key = PathKey::Kind(path.to_path_buf());
     if let Some(e) = PATHS.get(&key) {
@@ -285,7 +284,7 @@ pub async fn kind(path: &Path) -> io::Result<(bool, bool)> {
     out
 }
 
-/// Un fichier prêt à être envoyé : en mémoire, ou à lire en flux.
+/// A file ready to be sent: in memory, or to be read as a stream.
 #[derive(Debug, Clone)]
 pub enum FileHandle {
     Memory(Arc<CachedFile>),
@@ -305,7 +304,7 @@ impl FileHandle {
         }
     }
 
-    /// Validateur HTTP faible (taille + date de modification).
+    /// Weak HTTP validator (size + modification date).
     pub fn etag(&self) -> String {
         match self {
             FileHandle::Memory(f) => f.etag(),
@@ -318,7 +317,7 @@ impl FileHandle {
         }
     }
 
-    /// Corps HTTP : copie partagée de la mémoire, ou flux par blocs.
+    /// HTTP body: shared memory copy, or block-by-block stream.
     pub async fn into_body(self) -> io::Result<crate::hyper_web::body::Body> {
         match self {
             FileHandle::Memory(f) => Ok(f.bytes.clone().into()),
@@ -330,8 +329,8 @@ impl FileHandle {
         }
     }
 
-    /// Contenu complet en mémoire (modèles HTML à réécrire). Refusé
-    /// au-delà de `limit` pour ne jamais charger un très gros fichier.
+    /// Full content in memory (HTML templates to rewrite). Refused
+    /// beyond `limit` to never load a very large file.
     pub async fn into_bytes(self, limit: u64) -> io::Result<Bytes> {
         match self {
             FileHandle::Memory(f) => Ok(f.bytes.clone()),
@@ -348,11 +347,11 @@ impl FileHandle {
     }
 }
 
-/// Un fichier : depuis la mémoire s'il y est et n'a pas changé ; mis en
-/// mémoire s'il passe les filtres de `policy` ; sinon à lire en flux.
+/// A file: from memory if it is there and unchanged; put in memory if it
+/// passes the `policy` filters; otherwise read as a stream.
 ///
-/// `mime` est le type MIME que la réponse annoncera (filtre
-/// `mime_types`).
+/// `mime` is the MIME type the response will announce (`mime_types`
+/// filter).
 pub async fn read(
     path: &Path,
     mime: &str,
@@ -360,7 +359,7 @@ pub async fn read(
     pool: Option<&FileCache>,
 ) -> io::Result<FileHandle> {
     let revalidate = policy.revalidate();
-    // Pas de cache pour cette route : flux depuis le disque.
+    // No cache for this route: stream from disk.
     let pool = if policy.enabled() { pool } else { None };
     let Some(pool) = pool else {
         let meta = tokio::fs::metadata(path).await?;
@@ -395,7 +394,7 @@ pub async fn read(
     let (len, modified) = (meta.len(), meta.modified().ok());
 
     if !policy.accepts(path, len, mime) {
-        // Plus éligible (fichier grossi, filtre changé…) : libérer la place.
+        // No longer eligible (file grew, filter changed…): free the space.
         if cached.is_some() {
             contents.remove(path);
         }
@@ -406,7 +405,7 @@ pub async fn read(
         });
     }
 
-    // Revalidation : inchangé → on repart pour un tour sans relire.
+    // Revalidation: unchanged → refresh the entry without re-reading.
     if let Some(e) = cached {
         if e.file.len == len && e.file.modified == modified {
             contents.insert(
@@ -418,12 +417,12 @@ pub async fn read(
             );
             return Ok(FileHandle::Memory(e.file));
         }
-        // Modifié : on retire l'ancienne version et on relit ci-dessous.
+        // Changed: remove the old version and re-read below.
         contents.remove(path);
     }
 
-    // Chargement unique : la première requête lit, les suivantes
-    // attendent son résultat au lieu de relire le même fichier.
+    // Single load: the first request reads, the subsequent ones wait for
+    // its result instead of re-reading the same file.
     match contents.get_value_or_guard_async(path).await {
         Ok(e) => Ok(FileHandle::Memory(e.file)),
         Err(guard) => {
@@ -442,7 +441,7 @@ pub async fn read(
     }
 }
 
-/// Contenu texte d'un fichier (pages d'erreur), via le cache.
+/// Text content of a file (error pages), via the cache.
 pub async fn read_to_string(
     path: &Path,
     policy: &crate::config::internal_cache::CachePolicy<'_>,
@@ -470,7 +469,7 @@ mod tests {
 
     use crate::config::internal_cache::{CachePolicy, InternalCacheConfig};
 
-    /// Cache activé (il est désactivé par défaut).
+    /// Cache enabled (it is disabled by default).
     fn defaults() -> InternalCacheConfig {
         serde_json::from_str(r#"{"enabled": true}"#).unwrap()
     }
@@ -504,12 +503,12 @@ mod tests {
 
         assert_eq!(content(&f, &cfg).await, (true, b"v1".to_vec()));
 
-        // Modifié sur disque : tant que l'entrée est fraîche, la mémoire
-        // répond (pas d'appel système)…
+        // Changed on disk: while the entry is fresh, memory answers
+        // (no system call)...
         std::fs::write(&f, "version-2").unwrap();
         assert_eq!(content(&f, &cfg).await.1, b"v1");
 
-        // … et après le délai de revalidation, le nouveau contenu.
+        // ... and after the revalidation delay, the new content.
         tokio::time::sleep(REVALIDATE_EVERY + Duration::from_millis(50)).await;
         assert_eq!(content(&f, &cfg).await.1, b"version-2");
     }
@@ -529,10 +528,10 @@ mod tests {
         let missing = d.join("never.txt");
         assert!(canonicalize(&missing).await.is_err());
         std::fs::write(&missing, "now").unwrap();
-        // Échec mémorisé une seconde…
+        // Failure memorized for one second...
         assert!(canonicalize(&missing).await.is_err());
         tokio::time::sleep(REVALIDATE_EVERY + Duration::from_millis(50)).await;
-        // … puis revérifié.
+        // ... then re-checked.
         assert!(canonicalize(&missing).await.is_ok());
     }
 
@@ -581,7 +580,7 @@ mod tests {
             FileHandle::Disk { .. }
         ));
 
-        // Désactivé par défaut : rien en mémoire.
+        // Disabled by default: nothing in memory.
         let default = InternalCacheConfig::default();
         let other = d.join("c.css");
         std::fs::write(&other, "x").unwrap();
@@ -655,7 +654,7 @@ vhosts:
         )
         .unwrap();
         let routes = routes.expand_vhost_groups().routes;
-        // Global désactivé (défaut) : seuls les vhosts qui l'activent ont un cache.
+        // Global disabled (default): only vhosts that enable it have a cache.
         let p = FilePools::build(&InternalCacheConfig::default(), &routes);
         let ptr = |i: usize| p.pick(Some(&routes[i])).map(|c| Arc::as_ptr(&c));
         assert!(

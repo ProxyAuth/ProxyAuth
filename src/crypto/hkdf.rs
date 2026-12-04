@@ -1,8 +1,8 @@
-//! Implémentation simple de HKDF-SHA256 (RFC 5869)
+//! Simple HKDF-SHA256 implementation (RFC 5869)
 
 use crate::crypto::hmac::hmac_sha256;
 
-/// Calcule HKDF-SHA256 (Extract + Expand)
+/// Computes HKDF-SHA256 (Extract + Expand)
 pub fn hkdf_sha256(salt: Option<&[u8]>, ikm: &[u8], info: &[u8], len: usize) -> Vec<u8> {
     // Default salt is a string of HashLen zeros
     let salt = salt.unwrap_or(&[0u8; 32]);

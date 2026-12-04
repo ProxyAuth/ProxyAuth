@@ -1553,7 +1553,7 @@ pub async fn proxy_without_proxy(
     // ordinary requests on the same route.
     let full_url = crate::network::websocket::normalize_target_url(target_url);
 
-    // ── Client : cache global partagé ────────────────────────────────
+    // ── Client: shared global cache ──────────────────────────────────
     let client_opts = if !rule.cert.is_empty() {
         ClientOptions {
             use_proxy: false,

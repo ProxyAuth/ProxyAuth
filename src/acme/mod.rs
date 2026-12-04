@@ -210,21 +210,21 @@ pub fn names_sharing_cert(routes: &[RouteRule], cert_path: &std::path::Path) -> 
     kept
 }
 
-/// Retire de la liste les noms déjà couverts par un joker de la même
-/// liste : Let's Encrypt refuse une commande qui contient à la fois
-/// `www.example.com` et `*.example.com` (« redundant with a wildcard
-/// domain »). Un joker couvre exactement un niveau (RFC 6125, la même
-/// règle que le routage) :
+/// Removes from the list the names already covered by a wildcard of the
+/// same list: Let's Encrypt refuses an order containing both
+/// `www.example.com` and `*.example.com` ("redundant with a wildcard
+/// domain"). A wildcard covers exactly one level (RFC 6125, the same
+/// rule as routing):
 ///
-/// * `*.example.com` couvre `www.example.com`, `api.example.com` ;
-/// * pas `example.com` (le domaine nu), ni `a.b.example.com` — qui reste
-///   donc demandé, sauf si `*.b.example.com` est aussi dans la liste ;
-/// * deux jokers ne se couvrent jamais (`*.a.example.com` reste à côté de
-///   `*.example.com`).
+/// * `*.example.com` covers `www.example.com`, `api.example.com`;
+/// * not `example.com` (the naked domain), nor `a.b.example.com` — which
+///   remains requested, unless `*.b.example.com` is also in the list;
+/// * two wildcards never cover each other (`*.a.example.com` stays next
+///   to `*.example.com`).
 ///
-/// Le certificat obtenu sert quand même tous ces noms : le joker les
-/// couvre. Renvoie `(gardés, [(retiré, joker qui le couvre)])`, dans
-/// l'ordre d'origine.
+/// The obtained certificate still serves all these names: the wildcard
+/// covers them. Returns `(kept, [(removed, wildcard covering it)])`, in
+/// original order.
 pub fn drop_names_covered_by_wildcards(names: Vec<String>) -> (Vec<String>, Vec<(String, String)>) {
     let wildcards: Vec<String> = names
         .iter()

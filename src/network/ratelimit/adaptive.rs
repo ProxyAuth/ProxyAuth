@@ -1,6 +1,6 @@
-//! Échantillonnage de l'occupation CPU (`/proc/stat`) pour le mode
-//! `adaptive:`. Un seul thread tourne pour tout le serveur ; le plus court
-//! des intervalles demandés par les blocs l'emporte.
+//! CPU usage sampling (`/proc/stat`) for `adaptive:` mode.
+//! A single thread runs for the whole server; the shortest interval
+//! requested by any block wins.
 
 use std::{
     sync::atomic::{AtomicU32, AtomicU64, Ordering},
@@ -10,13 +10,13 @@ use std::{
 static CPU_PERCENT: AtomicU32 = AtomicU32::new(0);
 static CPU_SAMPLER: std::sync::Once = std::sync::Once::new();
 
-/// Occupation du processeur de la machine (toutes les cœurs), en %,
-/// mesurée périodiquement depuis `/proc/stat`.
+/// Machine-wide CPU utilization (all cores), in %, sampled
+/// periodically from `/proc/stat`.
 pub fn cpu_percent() -> u32 {
     CPU_PERCENT.load(Ordering::Relaxed)
 }
 
-/// Intervalle de mesure en ms : le plus court demandé par les blocs.
+/// Sampling interval in ms: the shortest one requested by any block.
 static CPU_INTERVAL_MS: AtomicU64 = AtomicU64::new(u64::MAX);
 
 pub(crate) fn start_cpu_sampler(interval_secs: f64) {

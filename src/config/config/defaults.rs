@@ -79,11 +79,11 @@ pub fn default_pending_connections_limit() -> u32 {
     65535
 }
 
-/// File d'attente des connexions pas encore acceptées (`listen()`).
-/// 4096 = `net.core.somaxconn` par défaut depuis Linux 5.4 ; le noyau
-/// plafonne de toute façon à cette valeur. Avec 1024, un afflux de
-/// milliers de connexions débordait la file : le client renvoyait son
-/// SYN après 1 s, puis 3 s… d'où des « connect » de plusieurs secondes.
+/// Queue of not-yet-accepted connections (`listen()`).
+/// 4096 = default `net.core.somaxconn` since Linux 5.4; the kernel
+/// caps to this value anyway. With 1024, a flood of thousands of
+/// connections overflowed the queue: the client re-sent its SYN after
+/// 1 s, then 3 s… hence "connect" taking several seconds.
 pub fn default_socket_listen() -> u32 {
     4096
 }
@@ -269,8 +269,8 @@ impl AppConfig {
     /// `ip_blocklist_refresh_interval_secs` — so the value has to stay
     /// accepted at parse time and be guarded here, at the point of use,
     /// instead.
-    /// `shutdown_timeout` effectif ; une valeur négative ou invalide
-    /// retombe sur le défaut.
+    /// Effective `shutdown_timeout`; a negative or invalid value falls
+    /// back to the default.
     pub fn shutdown_timeout_duration(&self) -> std::time::Duration {
         match self.shutdown_timeout {
             Some(s) if s.is_finite() && s >= 0.0 => {

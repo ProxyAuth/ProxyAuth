@@ -35,8 +35,8 @@ use tracing::info;
 /// exactly that hostname. Writes the new certificate chain and private
 /// key to `cert_path`/`key_path` on success. On any failure, nothing
 /// is written — whatever certificate was already at those paths is
-/// untouched and keeps being served, exactly as required ("le
-/// certificat actuellement valide doit rester utilisé").
+/// untouched and keeps being served, exactly as required ("the
+/// currently valid certificate must keep being used").
 ///
 /// The in-RAM HTTP-01 challenge response is always cleaned up before
 /// this returns, success or failure — via a guard, not a

@@ -188,7 +188,7 @@ macro_rules! status_constructors {
 }
 
 impl HttpResponse {
-    /// Réponse au statut donné, corps vide.
+    /// Response with the given status, empty body.
     pub fn new(status: StatusCode) -> Self {
         HttpResponse {
             status,
@@ -277,7 +277,7 @@ impl HttpResponse {
         self.body
     }
 
-    /// Retire le corps (remplacé par un corps vide).
+    /// Removes the body (replaced by an empty body).
     pub fn take_body(&mut self) -> Body {
         std::mem::take(&mut self.body)
     }
@@ -287,12 +287,12 @@ impl HttpResponse {
         self
     }
 
-    /// Conservé pour compatibilité : il n'y a qu'un type de corps ici.
+    /// Kept for compatibility: there is only one body type here.
     pub fn map_into_boxed_body(self) -> Self {
         self
     }
 
-    /// Ajoute un `Set-Cookie`.
+    /// Adds a `Set-Cookie`.
     pub fn add_cookie(
         &mut self,
         cookie: &Cookie<'_>,
@@ -302,7 +302,7 @@ impl HttpResponse {
         Ok(())
     }
 
-    /// Les cookies posés par cette réponse.
+    /// The cookies set by this response.
     pub fn cookies(&self) -> impl Iterator<Item = Cookie<'static>> + '_ {
         self.headers
             .get_all(header::SET_COOKIE)
@@ -311,7 +311,7 @@ impl HttpResponse {
             .filter_map(|s| Cookie::parse_encoded(s.to_string()).ok())
     }
 
-    /// Conversion vers le type consommé par hyper.
+    /// Conversion to the type consumed by hyper.
     pub fn into_hyper(self) -> hyper::Response<Body> {
         let mut res = hyper::Response::new(self.body);
         *res.status_mut() = self.status;
@@ -322,7 +322,7 @@ impl HttpResponse {
         res
     }
 
-    /// Conversion depuis une réponse hyper quelconque (corps relayé en flux).
+    /// Conversion from any hyper response (body relayed as a stream).
     pub fn from_hyper<B>(res: hyper::Response<B>) -> Self
     where
         B: http_body::Body<Data = Bytes> + 'static,
@@ -373,8 +373,8 @@ impl HttpResponseBuilder {
         self
     }
 
-    /// Remplace l'en-tête. Une paire invalide est ignorée (et journalisée),
-    /// là où actix transformait la réponse entière en 500.
+    /// Replaces the header. An invalid pair is ignored (and logged),
+    /// where actix turned the whole response into a 500.
     pub fn insert_header(&mut self, pair: impl TryIntoHeaderPair) -> &mut Self {
         match pair.try_into_pair() {
             Some((k, v)) => {
@@ -409,8 +409,8 @@ impl HttpResponseBuilder {
         self
     }
 
-    /// Sans effet ici (hyper gère la persistance de connexion) ; gardé
-    /// pour compatibilité de source.
+    /// No-op here (hyper manages connection persistence); kept for
+    /// source compatibility.
     pub fn keep_alive(&mut self) -> &mut Self {
         self
     }

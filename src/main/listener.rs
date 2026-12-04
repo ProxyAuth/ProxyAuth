@@ -35,12 +35,12 @@ async fn create_listener(
     let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
     socket.set_reuse_address(true)?;
     socket.set_reuse_port(true)?;
-    // Hérité par les connexions acceptées sous Linux.
+    // Inherited by accepted connections on Linux.
     socket.set_nodelay(true)?;
-    // 0 = laisser le noyau dimensionner les tampons. Fixer SO_SNDBUF /
-    // SO_RCVBUF désactive l'auto-dimensionnement TCP (tcp_moderate_rcvbuf)
-    // pour toutes les connexions acceptées : avec 64 Kio, une connexion
-    // vers un client à 50 ms plafonnait vers 1 Mo/s, quel que soit le lien.
+    // 0 = let the kernel size the buffers. Setting SO_SNDBUF /
+    // SO_RCVBUF disables TCP auto-tuning (tcp_moderate_rcvbuf) for all
+    // accepted connections: with 64 Kio, a connection to a client at
+    // 50 ms was capped around 1 MB/s regardless of the link speed.
     if send_buf_size > 0 {
         socket.set_send_buffer_size(send_buf_size)?;
     }

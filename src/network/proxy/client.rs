@@ -74,11 +74,11 @@ pub(crate) fn guess_content_type(path: &Path) -> &'static str {
 /// looks identical to a 404 otherwise and is easy to mistake for a
 /// typo'd path instead of a permissions problem.
 pub fn static_read_error_response(prefix: &str, path: &Path, e: &std::io::Error) -> HttpResponse {
-    // EMFILE (24) / ENFILE (23) : plus de descripteurs de fichiers, côté
-    // processus ou côté système. Le fichier existe très probablement :
-    // c'est le serveur qui est saturé, pas le chemin qui est faux. Un 404
-    // ici serait faux, mis en cache par les navigateurs et les CDN, et
-    // invisible dans les logs.
+    // EMFILE (24) / ENFILE (23): no more file descriptors, either at
+    // the process level or the system level. The file very likely exists:
+    // it is the server that is saturated, not the path that is wrong. A
+    // 404 here would be wrong, cached by browsers and CDNs, and invisible
+    // in the logs.
     pub const ENFILE: i32 = 23;
     pub const EMFILE: i32 = 24;
 
@@ -295,8 +295,8 @@ pub async fn static_file_response(
             resp.status(StatusCode::NOT_MODIFIED);
             return resp.finish();
         }
-        // Taille connue d'avance : `Content-Length` même quand le corps
-        // est un flux depuis le disque.
+        // Size known in advance: `Content-Length` even when the body is
+        // a stream from disk.
         resp.append_header((header::CONTENT_LENGTH, file.len()));
         return match file.into_body().await {
             Ok(body) => resp.body(body),
@@ -304,8 +304,8 @@ pub async fn static_file_response(
         };
     }
 
-    // Modèle HTML réécrit à chaque requête : il faut son texte entier
-    // (au plus 16 Mo, jamais un gros fichier).
+    // HTML template rewritten on every request: its full text is needed
+    // (at most 16 MiB, never a large file).
     let raw = match file.into_bytes(16 * 1024 * 1024).await {
         Ok(b) => b,
         Err(e) => return static_read_error_response(&rule.prefix, path, &e),

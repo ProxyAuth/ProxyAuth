@@ -557,7 +557,7 @@ pub async fn existing_session_response(
             Some(resp.finish())
         }
         Ok(_) => {
-            // time_expire == 0 : session expirée côté serveur
+            // time_expire == 0: session expired on the server side
             warn!("[{}] session token expired, notifying user", ip);
             Some(
                 render_error_page(req, data.clone(), "Session expired, please re-authenticate")
@@ -565,7 +565,7 @@ pub async fn existing_session_response(
             )
         }
         Err(e) => {
-            // Token invalide ou révoqué
+            // Invalid or revoked token
             warn!("[{}] session token invalid ({}), notifying user", ip, e);
             Some(
                 render_error_page(

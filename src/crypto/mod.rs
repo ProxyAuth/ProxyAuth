@@ -1,4 +1,4 @@
-//! Implémentations internes de fonctions crypto pour réduire les dépendances
+//! Internal crypto function implementations to reduce external dependencies
 
 pub mod hkdf;
 pub mod hmac;

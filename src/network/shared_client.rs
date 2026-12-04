@@ -143,35 +143,33 @@ pub fn get_or_build_client_proxy(opts: ClientOptions, state: &Arc<AppConfig>) ->
     client
 }
 
-// ── Taille des pools par worker ──────────────────────────────────────────────
+// ── Pool sizes per worker ────────────────────────────────────────────────
 
-/// Threads workers du processus (`worker × num_instances`), fixé au
-/// démarrage. Les pools de connexions vers les backends étant par worker,
-/// `max_idle_per_host` (un total) est réparti entre eux.
+/// Worker threads of the process (`worker × num_instances`), fixed at
+/// startup. Backend connection pools being per worker, `max_idle_per_host`
+/// (a total) is distributed among them.
 static WORKER_THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 
 pub fn set_worker_threads(n: usize) {
     let _ = WORKER_THREADS.set(n.max(1));
 }
 
-/// Part d'un worker dans un nombre total de connexions inactives à garder
-/// par backend (au moins 2, pour que chaque worker réutilise ses
-/// connexions).
+/// A worker's share of a total number of idle connections to keep per
+/// backend (at least 2, so each worker reuses its connections).
 pub fn per_worker_idle(total: usize) -> usize {
     let threads = *WORKER_THREADS.get().unwrap_or(&1);
     total.div_ceil(threads).max(2)
 }
 
-/// Minuteur du pool : sans lui, hyper-util ne ferme **jamais** de
-/// lui-même les connexions inactives (le « reaper » ne tourne pas) ;
-/// elles restaient ouvertes, avec leurs tampons, tant que personne ne
-/// les réutilisait — la mémoire et le nombre de connexions vers les
-/// backends ne faisaient que monter.
+/// Pool timer: without it, hyper-util **never** closes idle connections
+/// on its own (the "reaper" does not run); they stayed open, with their
+/// buffers, until someone reused them — memory and the number of
+/// connections to backends only grew.
 pub fn pool_timer() -> hyper_util::rt::TokioTimer {
     hyper_util::rt::TokioTimer::new()
 }
 
-// ── Builders ─────────────────────────────────────────────────────────────────
+// ── Builders ───────────────────────────────────────────────────────────────
 
 pub fn build_hyper_client_normal(state: &Arc<AppConfig>) -> HttpsClient {
     let keep = Duration::from_millis(state.keep_alive);

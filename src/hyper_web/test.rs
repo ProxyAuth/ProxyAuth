@@ -1,4 +1,4 @@
-//! Outils de test, calqués sur `actix_web::test`.
+//! Test utilities, modeled after `actix_web::test`.
 
 use super::app::{App, AppService, ServiceRequest, ServiceResponse};
 use super::body::{Body, to_bytes};
@@ -40,7 +40,7 @@ impl Default for TestRequest {
     }
 }
 
-/// Requête prête à être passée à [`TestService::call`].
+/// A request ready to be passed to [`TestService::call`].
 pub struct TestHttpRequest {
     inner: TestRequest,
 }
@@ -180,7 +180,7 @@ impl TestRequest {
     }
 }
 
-/// Application de test (une seule instance, exécutée sur la tâche courante).
+/// Test application (a single instance, run on the current task).
 pub struct TestService {
     app: AppService,
 }
@@ -188,7 +188,7 @@ pub struct TestService {
 impl TestService {
     pub async fn call(&self, req: TestHttpRequest) -> Result<ServiceResponse, Error> {
         let mut t = req.inner;
-        // Les app_data propres à la requête passent avant celles de l'App.
+        // Per-request app_data takes precedence over the App's.
         let extra = std::mem::take(&mut t.app_data);
         let (mut req, payload) = t.build(self.app.app_data());
         if !extra.is_empty() {

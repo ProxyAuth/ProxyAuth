@@ -234,7 +234,7 @@ pub async fn render_error_page(
     {
         rb = rb.header(USER_AGENT, ua);
     }
-    // Toutes les lignes Cookie, réunies (HTTP/2 en envoie une par cookie).
+    // All Cookie lines joined (HTTP/2 sends one per cookie).
     if let Some(ck) = crate::network::proxy::joined_cookie_header(req) {
         rb = rb.header(COOKIE, ck);
     }

@@ -6,18 +6,17 @@ pub const SCRIPT_HTML: &str = r##"<div class="centered-div" id="pa-antibot">
 </div>
 <script src="__SRC__"></script>"##;
 
-/// Le script de la vérification, servi une seule fois à
-/// `/.proxyauth/antibot/js/<jeton>.js` : version minifiée, sans aucun
-/// commentaire, de `antibot_js/challenge.js` (`tools/minify-antibot-js.sh`
-/// la régénère après une modification de la source).
+/// The check script, served once at `/.proxyauth/antibot/js/<token>.js`:
+/// minified version, with no comments, of `antibot_js/challenge.js`
+/// (`tools/minify-antibot-js.sh` regenerates it after a source change).
 pub const MAIN_JS: &str = include_str!("antibot_js/challenge.min.js");
 
-/// La recherche de nonce, exécutée dans les Web Workers : version minifiée
-/// de `antibot_js/worker.js`.
+/// The nonce search, executed in Web Workers: minified version of
+/// `antibot_js/worker.js`.
 pub const WORKER_JS: &str = include_str!("antibot_js/worker.min.js");
 
-/// Page par défaut, au style de ProxyAuth. `{{ title }}` et `{{ script }}`
-/// sont remplacés à chaque envoi.
+/// Default page, in ProxyAuth's style. `{{ title }}` and `{{ script }}`
+/// are replaced on each send.
 pub const DEFAULT_PAGE: &str = r##"<!DOCTYPE html>
 <html lang="{{ lang }}">
 <head>
