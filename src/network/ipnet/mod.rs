@@ -1,11 +1,11 @@
-//! Implémentation interne de CIDR/IPNet pour remplacer la crate `ipnet`
+//! Internal CIDR/IPNet implementation to replace the `ipnet` crate
 //!
-//! Supporte IPv4 et IPv6, permet de vérifier si une IP est dans un réseau CIDR.
+//! Supports IPv4 and IPv6, allows checking if an IP is within a CIDR network.
 
 use std::net::IpAddr;
 use std::str::FromStr;
 
-/// Représente un réseau IP avec un préfixe de longueur (CIDR)
+/// Represents an IP network with a prefix length (CIDR)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct IpNet {
     ip: IpAddr,
@@ -13,7 +13,7 @@ pub struct IpNet {
 }
 
 impl IpNet {
-    /// Crée un IpNet à partir d'une IP et d'une longueur de préfixe
+    /// Creates an IpNet from an IP and a prefix length
     pub fn new(ip: IpAddr, prefix_len: u8) -> Result<Self, String> {
         let max_prefix = match ip {
             IpAddr::V4(_) => 32,
@@ -30,19 +30,19 @@ impl IpNet {
         Ok(Self { ip, prefix_len })
     }
 
-    /// Retourne l'adresse IP du réseau
+    /// Returns the IP address of the network
     #[allow(dead_code)]
     pub fn ip(&self) -> IpAddr {
         self.ip
     }
 
-    /// Retourne la longueur du préfixe
+    /// Returns the prefix length
     #[allow(dead_code)]
     pub fn prefix_len(&self) -> u8 {
         self.prefix_len
     }
 
-    /// Vérifie si une IP est dans le réseau
+    /// Checks if an IP is within the network
     pub fn contains(&self, ip: &IpAddr) -> bool {
         match (self.ip, *ip) {
             (IpAddr::V4(net), IpAddr::V4(ip)) => {
@@ -55,7 +55,7 @@ impl IpNet {
                 let ip_u128 = u128::from(ip);
                 self.contains_v6(net_u128, ip_u128)
             }
-            _ => false, // IPv4 et IPv6 ne peuvent pas être comparés
+            _ => false, // IPv4 and IPv6 cannot be compared
         }
     }
 
@@ -104,8 +104,8 @@ impl FromStr for IpNet {
             .next()
             .ok_or_else(|| "Missing IP address".to_string())?;
         let prefix_str = parts.next().unwrap_or(match ip_str.contains(':') {
-            true => "128", // IPv6 par défaut
-            false => "32", // IPv4 par défaut
+            true => "128", // IPv6 default
+            false => "32", // IPv4 default
         });
 
         let ip = ip_str
