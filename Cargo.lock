@@ -2704,7 +2704,7 @@ dependencies = [
 
 [[package]]
 name = "proxyauth"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "ahash",
  "anyhow",

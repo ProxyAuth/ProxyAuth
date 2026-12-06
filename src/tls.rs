@@ -38,7 +38,8 @@ static LAST_LOGS: Lazy<Mutex<HashMap<String, Instant>>> = Lazy::new(|| Mutex::ne
 /// watcher would share the same rate-limit slot and silently mask
 /// each other's "watching ..."/"reloaded" messages.
 fn rate_limited_log(tag: &str, period: Duration, msg: String) {
-    let mut logs = LAST_LOGS.lock().unwrap();
+    // Recover from a poisoned lock: the map holds plain timestamps.
+    let mut logs = LAST_LOGS.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
     let do_log = match logs.get(tag) {
         Some(&last) => now.duration_since(last) > period,

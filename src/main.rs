@@ -1052,16 +1052,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         match logs {
             "loki" => {
-                let host = config.log.get("host").expect("Missing Loki host config");
-                let url = Url::parse(host).expect("Invalid Loki URL");
+                let host = match config.log.get("host") {
+                    Some(h) => h,
+                    None => {
+                        eprintln!("loki log type requires a 'host' entry in config.json");
+                        process::exit(1);
+                    }
+                };
+                let url = match Url::parse(host) {
+                    Ok(u) => u,
+                    Err(e) => {
+                        eprintln!("Invalid Loki URL '{host}' in config.json: {e}");
+                        process::exit(1);
+                    }
+                };
 
-                let (loki_layer, task) = tracing_loki::builder()
+                let (loki_layer, task) = match tracing_loki::builder()
                     .label("app", "proxyauth")
                     .expect("builder failed")
                     .extra_field("pid", format!("{}", process::id()))
                     .expect("extra_field failed")
                     .build_url(url)
-                    .expect("build_url failed");
+                {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        eprintln!("Invalid Loki configuration (host '{host}'): {e}");
+                        process::exit(1);
+                    }
+                };
 
                 let loki_filter = tracing_subscriber::filter::filter_fn(|meta| {
                     meta.target().starts_with("proxyauth")
@@ -1082,11 +1100,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "http" => {
                 let (tx, rx) = unbounded_channel::<String>();
 
-                let max_logs = config
-                    .log
-                    .get("write_max_logs")
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .expect("Invalid write_max_logs");
+                let max_logs = match config.log.get("write_max_logs") {
+                    None => {
+                        eprintln!("http log type requires a 'write_max_logs' entry in config.json");
+                        process::exit(1);
+                    }
+                    Some(v) => match v.parse::<usize>() {
+                        Ok(n) => n,
+                        Err(_) => {
+                            eprintln!("Invalid write_max_logs '{v}' in config.json: not a number");
+                            process::exit(1);
+                        }
+                    },
+                };
 
                 if max_logs >= 100_000 {
                     eprintln!("write_max_logs must be < 100000");
