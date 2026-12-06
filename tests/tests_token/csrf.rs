@@ -63,11 +63,21 @@ mod tests {
     #[test]
     fn csrf_verify_reject_tampered_sig() {
         let secret = "s3cr3t";
-        let mut token = make_csrf_token(secret);
-        let last = token.pop().unwrap();
-        let tweaked = if last == 'A' { 'B' } else { 'A' };
-        token.push(tweaked);
-        assert!(!verify_csrf_token(secret, &token));
+        let token = make_csrf_token(secret);
+
+        // Tamper the FIRST base64 character of the signature segment.
+        // Deliberately not the last one: a 32-byte signature encodes to
+        // 43 base64 chars whose final char carries only 4 significant
+        // bits (256 = 42*6 + 4), so an 'A'<->'B' flip there only
+        // changes padding bits and decodes back to the identical bytes
+        // — that is what made this test flaky (~12.5% of runs).
+        let mut parts: Vec<String> = token.split('.').map(str::to_string).collect();
+        let first = parts[2].chars().next().expect("empty sig segment");
+        let replacement = if first == 'A' { 'B' } else { 'A' };
+        parts[2].replace_range(0..1, &replacement.to_string());
+        let tampered = parts.join(".");
+
+        assert!(!verify_csrf_token(secret, &tampered));
     }
 
     #[tokio::test(flavor = "current_thread")]

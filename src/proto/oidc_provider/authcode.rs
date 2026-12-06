@@ -92,9 +92,102 @@ fn env() -> Result<&'static lmdb::Environment, String> {
         .map_err(|e| format!("Failed to create/open OIDC authcode LMDB db: {e}"))?;
 
     let _ = AUTHCODE_ENV.set(env);
+    spawn_purger_once();
     AUTHCODE_ENV
         .get()
         .ok_or_else(|| "OIDC authcode LMDB environment failed to initialize".to_string())
+}
+
+/// Spawns the expired-code sweeper exactly once, on first store init.
+///
+/// Codes that are created but never exchanged (abandoned /authorize
+/// redirects) would otherwise accumulate forever. Hourly is plenty for a
+/// 120s-TTL store: the working set never grows beyond one hour of
+/// unexchanged codes. Same fallback structure as `token::csrf`'s
+/// purger: tokio ticker when a runtime is available, dedicated thread
+/// otherwise (used by non-async callers / tests).
+fn spawn_purger_once() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static SPAWNED: AtomicBool = AtomicBool::new(false);
+    if SPAWNED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(async {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(3600));
+            loop {
+                ticker.tick().await;
+                let _ = tokio::task::spawn_blocking(|| match purge_expired() {
+                    Ok(n) if n > 0 => {
+                        tracing::info!(purged = n, "OIDC: swept expired authorization codes")
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::error!(error = %e, "OIDC: authcode purge failed"),
+                })
+                .await;
+            }
+        });
+    } else {
+        std::thread::spawn(|| {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+                let _ = purge_expired();
+            }
+        });
+    }
+}
+
+/// Sweeps every stored authorization code and deletes the expired ones.
+/// Meant to be called periodically by [`spawn_purger_once`] — codes
+/// that were never exchanged would otherwise accumulate forever.
+/// Returns the number purged. Same shape as `reset::db::purge_expired`.
+pub fn purge_expired() -> Result<u64, String> {
+    use lmdb::{Cursor, Transaction};
+
+    let env = env()?;
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+
+    let _guard = AUTHCODE_MUTEX.lock().map_err(|e| e.to_string())?;
+    let db = env
+        .open_db(Some(DB_NAME))
+        .map_err(|e| format!("Failed to open OIDC authcode LMDB db: {e}"))?;
+
+    let expired_keys: Vec<Vec<u8>> = {
+        let txn = env
+            .begin_ro_txn()
+            .map_err(|e| format!("Failed to begin OIDC authcode read txn: {e}"))?;
+        let mut cursor = txn
+            .open_ro_cursor(db)
+            .map_err(|e| format!("Failed to open OIDC authcode cursor: {e}"))?;
+
+        let mut keys = Vec::new();
+        for item in cursor.iter() {
+            let (key, value) = item.map_err(|e| format!("Failed to read authcode entry: {e}"))?;
+            if let Ok(entry) = serde_json::from_slice::<AuthCodeEntry>(value)
+                && entry.expires_at <= now
+            {
+                keys.push(key.to_vec());
+            }
+        }
+        keys
+    };
+
+    if expired_keys.is_empty() {
+        return Ok(0);
+    }
+
+    let mut txn = env
+        .begin_rw_txn()
+        .map_err(|e| format!("Failed to begin OIDC authcode write txn: {e}"))?;
+    for key in &expired_keys {
+        let _ = txn.del(db, key, None);
+    }
+    txn.commit()
+        .map_err(|e| format!("Failed to commit OIDC authcode purge: {e}"))?;
+
+    Ok(expired_keys.len() as u64)
 }
 
 /// Generates a new, single-use authorization code and stores it.
@@ -166,11 +259,11 @@ pub fn validate_and_consume_code(code: &str) -> Result<AuthCodeEntry, String> {
 
     if entry.expires_at <= OffsetDateTime::now_utc().unix_timestamp() {
         // Same reasoning as reset::db::validate_and_consume_token: an
-        // expired code is simply rejected here, not actively deleted
-        // — a background sweep (not yet built for this store; TODO if
-        // this ever needs one, matching reset::db::purge_expired)
-        // would clean these up separately. There's no race to close
-        // for a code that was never going to validate for anyone.
+        // expired code is simply rejected here, not actively deleted —
+        // the hourly background sweep ([`spawn_purger_once`] ->
+        // [`purge_expired`]) removes unexchanged expired codes
+        // separately. There's no race to close for a code that was
+        // never going to validate for anyone.
         return Err("Invalid or expired authorization code".to_string());
     }
 
