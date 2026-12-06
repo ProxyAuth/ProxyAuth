@@ -18,7 +18,6 @@ fn finalize_segment(out: &mut Vec<u8>, seg: &mut Vec<u8>, stack: &mut Vec<usize>
     } else if seg == b".." {
         if let Some(pos) = stack.pop() {
             out.truncate(pos);
-        } else {
         }
     } else {
         if *out.last().unwrap_or(&b'/') != b'/' {

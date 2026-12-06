@@ -1,0 +1,19 @@
+# GeoIP Configuration Example
+#
+# Add this section to your config.json to enable GeoIP enrichment.
+# See docs/GEOIP.md for full documentation.
+
+{
+  "geoip": {
+    "enabled": true,
+    "url": "https://ipdb.example.com/v1/db/archive",
+    "version_url": "https://ipdb.example.com/v1/version",
+    "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "refresh_interval_secs": 21600,
+    "db_path": "data/geoip"
+  },
+  
+  "logging": {
+    "format": "[time] [ip] [geo_asn] [geo_asn_name] [geo_city] [geo_country] [method] [path] [status]"
+  }
+}

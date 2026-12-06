@@ -24,33 +24,33 @@ use tracing::{error, info, warn};
 
 pub fn get_build_time() -> u64 {
     let get_build = get();
-    let data = get_build.build_time;
-    data
+
+    get_build.build_time
 }
 
 pub fn get_build_rand() -> u64 {
     let get_build = get();
-    let data = get_build.build_rand;
-    data
+
+    get_build.build_rand
 }
 
 pub fn get_build_seed2() -> u64 {
     let get_build = get();
-    let data = get_build.build_seed2;
-    data
+
+    get_build.build_seed2
 }
 
 pub fn get_build_epochdate() -> i64 {
     let get_build = get();
-    let data = get_build.build_epoch;
-    data
+
+    get_build.build_epoch
 }
 
 /// Convenience wrapper over [`get_build_epochdate`].
 ///
 /// The vault folds the raw epoch in, not this; only the integration
 /// tests call this one, and a library build cannot see those call sites.
-#[allow(dead_code)]
+#[allow(dead_code)] // used by tests/tests_token/security.rs
 pub fn get_build_datetime() -> Timestamp {
     // The build epoch is a random value (0..999_999_999_999) used as a
     // secret seed, not a real timestamp. Clamp to jiff's valid range so
@@ -61,11 +61,11 @@ pub fn get_build_datetime() -> Timestamp {
 
 pub fn get_build_hk() -> String {
     let get_build = get();
-    let data = get_build.build_hk;
-    data
+
+    get_build.build_hk
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // used by tests/tests_token/security.rs
 pub fn format_long_date(seconds: u128) -> String {
     let seconds_per_year = 31_557_600u128;
     let year = seconds / seconds_per_year;
@@ -82,18 +82,36 @@ pub fn format_long_date(seconds: u128) -> String {
     )
 }
 
+/// Error type for [`check_date_token`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DateTokenError;
+
+impl std::fmt::Display for DateTokenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "date token invalid or expired")
+    }
+}
+
+impl std::error::Error for DateTokenError {}
+
+impl From<jiff::Error> for DateTokenError {
+    fn from(_: jiff::Error) -> Self {
+        DateTokenError
+    }
+}
+
 pub fn check_date_token(
     time_str: &str,
     username: &str,
     ip: &str,
     timezone: &str,
-) -> Result<u64, ()> {
+) -> Result<u64, DateTokenError> {
     // Validate that the timezone string is a real IANA name (cheap check,
     // keeps misconfigured deployments honest). The comparison itself is
     // done in UTC instants, so no conversion is needed.
     jiff::tz::TimeZone::get(timezone).map_err(|_| {
         warn!("[{}] invalid timezone '{}'", ip, timezone);
-        ()
+        DateTokenError
     })?;
 
     let expire_time: Timestamp = time_str
@@ -105,16 +123,16 @@ pub fn check_date_token(
                 .parse::<Timestamp>()
                 // Try RFC 2822 (email date)
                 .or_else(|_| jiff::fmt::rfc2822::parse(time_str).map(|zdt| zdt.timestamp()))
-                .map_err(|_| format!("parse error"))
+                .map_err(|_| "parse error".to_string())
         })
         .map_err(|_| {
             warn!("[{}] failed to parse expiration time: {}", ip, time_str);
-            ()
+            DateTokenError
         })?;
 
     if Timestamp::now() >= expire_time {
         warn!("[{}] token is expired for user {}", ip, username);
-        return Err(());
+        return Err(DateTokenError);
     }
 
     let diff = (expire_time - Timestamp::now()).as_secs_f64() as u64;
@@ -625,13 +643,15 @@ pub fn apply_filters_regex_allow_only(
     let ok = compiled.allow.iter().all(|cond| {
         cond_matches_strict(
             cond,
-            method,
-            &path_canon,
-            req.headers().clone(),
-            &query,
-            body_utf8,
-            body_json.as_ref(),
-            &ct,
+            CondMatchCtx {
+                method,
+                path: &path_canon,
+                headers: req.headers().clone(),
+                query: &query,
+                body_utf8,
+                body_json: body_json.as_ref(),
+                content_type_lower: &ct,
+            },
         )
     });
 
@@ -642,16 +662,28 @@ pub fn apply_filters_regex_allow_only(
     }
 }
 
-pub fn cond_matches_strict(
-    cond: &RegexCond,
-    method: &crate::hyper_web::http::Method,
-    path: &str,
-    headers: HeaderMap,
-    query: &std::collections::HashMap<String, Vec<String>>,
-    body_utf8: Option<&str>,
-    body_json: Option<&JsonValue>,
-    content_type_lower: &str,
-) -> bool {
+/// Request context passed to [`cond_matches_strict`], grouped to keep
+/// the signature small.
+pub struct CondMatchCtx<'a> {
+    pub method: &'a crate::hyper_web::http::Method,
+    pub path: &'a str,
+    pub headers: HeaderMap,
+    pub query: &'a std::collections::HashMap<String, Vec<String>>,
+    pub body_utf8: Option<&'a str>,
+    pub body_json: Option<&'a JsonValue>,
+    pub content_type_lower: &'a str,
+}
+
+pub fn cond_matches_strict(cond: &RegexCond, ctx: CondMatchCtx<'_>) -> bool {
+    let CondMatchCtx {
+        method,
+        path,
+        headers,
+        query,
+        body_utf8,
+        body_json,
+        content_type_lower,
+    } = ctx;
     match cond {
         RegexCond::Method { re } => re.is_match(method.as_str()),
         RegexCond::Path { re } => re.is_match(path),

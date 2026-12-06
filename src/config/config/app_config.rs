@@ -22,6 +22,10 @@ use super::route_rules::{AcmeConfig, CompressionConfig, LoggingConfig};
 use super::route_rules::{BlakegateEndpoint, IpBlocklistSource};
 use super::runtime::deserialize_log_map;
 use super::users_db::{DatabaseConfig, RouteConfig, User};
+
+/// Per-URL IP allow/deny lists used by redirect protection.
+pub type UrlIpLists = Arc<DashMap<String, (Vec<IpNet>, Vec<IpNet>)>>;
+
 #[derive(Debug, Deserialize, Default)]
 pub struct AppConfig {
     pub token_expiry_seconds: i64,
@@ -192,6 +196,15 @@ pub struct AppConfig {
 
     #[serde(default = "default_max_idle_per_host")]
     pub max_idle_per_host: u16,
+
+    /// GeoIP configuration for IP-to-geography lookups in the access log.
+    /// When enabled, ProxyAuth periodically fetches an encrypted IPDB archive
+    /// from the configured URL, decrypts it, and stores it in a local LMDB
+    /// database. The `[geo_asn]`, `[geo_asn_name]`, `[geo_city]`, and
+    /// `[geo_country]` log format fields then resolve client IPs to their
+    /// ASN, ASN name, city, and country.
+    #[serde(default)]
+    pub geoip: GeoIpConfig,
 
     #[serde(default = "default_timezone")]
     pub timezone: String,
@@ -546,7 +559,7 @@ pub struct AppState {
     /// own per-key-update shape, lets one route's refresh land without
     /// waiting on or blocking every other route's. A route with neither
     /// field configured simply never gets an entry here at all.
-    pub redirect_protect_url_ips: Arc<DashMap<String, (Vec<IpNet>, Vec<IpNet>)>>,
+    pub redirect_protect_url_ips: UrlIpLists,
 
     /// Hot-reloadable overlay for per-user TOTP secrets. `AppState.config`
     /// is an immutable `Arc<AppConfig>` snapshot loaded once at startup —
@@ -684,4 +697,67 @@ pub struct AuthRequest {
     pub password: String,
     pub totp_code: Option<String>,
     pub csrf_token: Option<String>,
+}
+
+/// GeoIP configuration for IP-to-geography lookups in the access log.
+///
+/// When `enabled` is true, ProxyAuth periodically fetches an encrypted
+/// IPDB archive from `url`, decrypts it with `key`, and stores it in the
+/// local LMDB database at `db_path`. The log format fields `[geo_asn]`,
+/// `[geo_asn_name]`, `[geo_city]`, and `[geo_country]` then resolve
+/// client IPs to their ASN, ASN name, city, and country.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GeoIpConfig {
+    /// Master switch. When false (the default), all geo lookups return `"-"`
+    /// and no background sync task is started.
+    #[serde(default)]
+    pub enabled: bool,
+
+    /// HTTP(S) URL of the encrypted IPDB archive (the `/v1/db/archive`
+    /// endpoint of the ipdb project). Required when `enabled` is true.
+    #[serde(default)]
+    pub url: Option<String>,
+
+    /// HTTP(S) URL of the version-check endpoint (the `/v1/version` endpoint
+    /// of the ipdb project). If absent, derived from `url` by replacing the
+    /// last path segment with `version`.
+    #[serde(default)]
+    pub version_url: Option<String>,
+
+    /// 64-character hex string (32 bytes) used to decrypt the archive.
+    /// Required when `enabled` is true.
+    #[serde(default)]
+    pub key: Option<String>,
+
+    /// How often to check the remote version and re-import if changed, in
+    /// seconds. `0` disables the background sync (the archive is fetched
+    /// once at startup if the local store is empty). Default: 21600 (6 h).
+    #[serde(default = "default_geoip_refresh_interval")]
+    pub refresh_interval_secs: u64,
+
+    /// Filesystem path of the local LMDB database. Default: `"data/geoip"`
+    /// (relative to the working directory).
+    #[serde(default = "default_geoip_db_path")]
+    pub db_path: String,
+}
+
+impl Default for GeoIpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: None,
+            version_url: None,
+            key: None,
+            refresh_interval_secs: default_geoip_refresh_interval(),
+            db_path: default_geoip_db_path(),
+        }
+    }
+}
+
+fn default_geoip_refresh_interval() -> u64 {
+    21600 // 6 hours
+}
+
+fn default_geoip_db_path() -> String {
+    "data/geoip".to_string()
 }

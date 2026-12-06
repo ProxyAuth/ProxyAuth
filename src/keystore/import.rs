@@ -82,7 +82,7 @@ pub fn decrypt_keystore(import_dir_opt: Option<&Path>) -> Result<Option<String>>
 /// PKESK packets can be matched to the right secret key.
 struct Helper<'a> {
     keys: HashMap<KeyID, (Arc<Cert>, KeyPair)>,
-    #[allow(dead_code)]
+    #[allow(dead_code)] // stored for future use; currently unused
     policy: &'a dyn Policy,
 }
 
@@ -142,11 +142,11 @@ impl<'a> DecryptionHelper for Helper<'a> {
             if let Some((cert, pair)) = self.keys.get_mut(&KeyID::from(pkesk.recipient())) {
                 let mut keypair = pair.clone();
 
-                if let Some((algo, session_key)) = pkesk.decrypt(&mut keypair, sym_algo) {
-                    if decrypt(algo, &session_key) {
-                        recipient = Some(cert.as_ref().clone());
-                        break;
-                    }
+                if let Some((algo, session_key)) = pkesk.decrypt(&mut keypair, sym_algo)
+                    && decrypt(algo, &session_key)
+                {
+                    recipient = Some(cert.as_ref().clone());
+                    break;
                 }
             }
         }

@@ -180,10 +180,10 @@ impl Rule {
             self.cfg.random_difficulty[(r % self.cfg.random_difficulty.len() as u64) as usize]
         };
         for level in &self.cfg.load_levels {
-            if self.level_reached(level, sec) {
-                if let Some(ld) = level.difficulty {
-                    d = d.max(ld);
-                }
+            if self.level_reached(level, sec)
+                && let Some(ld) = level.difficulty
+            {
+                d = d.max(ld);
             }
         }
         let a = if self.cfg.random_algorithm.is_empty() {
@@ -242,12 +242,12 @@ pub fn validate(cfg: &AntiBotConfig, place: &str) -> Result<(), String> {
             "{place}: `max_start` must be at least `min_start` and at most 60 seconds"
         ));
     }
-    if let Some(l) = &cfg.hostname_check_limit {
-        if l.request == 0 || !(1..=60).contains(&l.period) {
-            return Err(format!(
-                "{place}: `hostname_check_limit` needs `request` ≥ 1 and `period` between 1 and 60 seconds"
-            ));
-        }
+    if let Some(l) = &cfg.hostname_check_limit
+        && (l.request == 0 || !(1..=60).contains(&l.period))
+    {
+        return Err(format!(
+            "{place}: `hostname_check_limit` needs `request` ≥ 1 and `period` between 1 and 60 seconds"
+        ));
     }
     let level_lockdowns = cfg
         .load_levels
@@ -261,10 +261,9 @@ pub fn validate(cfg: &AntiBotConfig, place: &str) -> Result<(), String> {
     }
     if let Some(LockdownSpec::Rules { refuse, .. }) =
         cfg.load_levels.iter().find_map(|l| l.lockdown.as_ref())
+        && refuse.is_empty()
     {
-        if refuse.is_empty() {
-            return Err(format!("{place}: a lockdown `refuse` list is empty"));
-        }
+        return Err(format!("{place}: a lockdown `refuse` list is empty"));
     }
     if let Some(l) = &cfg.lockdown {
         if l.request == 0 || !(1..=60).contains(&l.period) {
@@ -356,12 +355,12 @@ pub fn validate(cfg: &AntiBotConfig, place: &str) -> Result<(), String> {
     {
         return Err(format!("{place}: `detection_log` is empty"));
     }
-    if let Some(r) = cfg.request {
-        if r == 0 || !(1..=60).contains(&cfg.period) {
-            return Err(format!(
-                "{place}: the activation threshold needs `request` ≥ 1 and `period` between 1 and 60 seconds"
-            ));
-        }
+    if let Some(r) = cfg.request
+        && (r == 0 || !(1..=60).contains(&cfg.period))
+    {
+        return Err(format!(
+            "{place}: the activation threshold needs `request` ≥ 1 and `period` between 1 and 60 seconds"
+        ));
     }
     for l in &cfg.load_levels {
         if l.difficulty.is_some_and(|d| !d_ok(d)) {
@@ -552,12 +551,12 @@ pub fn init(routes: &[RouteRule], secret: &str) -> Result<Vec<String>, String> {
             let dir = std::path::Path::new(path)
                 .parent()
                 .filter(|d| !d.as_os_str().is_empty());
-            if let Some(d) = dir {
-                if !d.is_dir() {
-                    return Err(format!(
-                        "{place}: the directory of `detection_log` {path} does not exist"
-                    ));
-                }
+            if let Some(d) = dir
+                && !d.is_dir()
+            {
+                return Err(format!(
+                    "{place}: the directory of `detection_log` {path} does not exist"
+                ));
             }
         }
         let detector = Arc::new(Detector {
@@ -641,7 +640,7 @@ pub fn init(routes: &[RouteRule], secret: &str) -> Result<Vec<String>, String> {
                 loop {
                     std::thread::sleep(Duration::from_secs(30));
                     tick += 1;
-                    if tick % 2 == 0 {
+                    if tick.is_multiple_of(2) {
                         let sec = now_ms() / 1000;
                         for d in &detectors {
                             d.purge(sec);
@@ -735,12 +734,12 @@ pub fn challenge_for(
 }
 
 /// Does the hash start with `difficulty` hex zeros?
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code))] // used by tests/tests_network/antibot.rs
 pub fn meets_difficulty(hash: &[u8], difficulty: u8) -> bool {
     let full = usize::from(difficulty / 2);
     hash.len() > full
         && hash[..full].iter().all(|b| *b == 0)
-        && (difficulty % 2 == 0 || hash[full] >> 4 == 0)
+        && (difficulty.is_multiple_of(2) || hash[full] >> 4 == 0)
 }
 
 /// The 12 bytes the WebGL render must produce for this challenge: the

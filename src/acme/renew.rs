@@ -60,7 +60,7 @@ fn dns01_txt_value(key_auth: &str) -> String {
 
     let digest_hash = ring::digest::digest(&ring::digest::SHA256, key_auth.as_bytes());
     let digest = digest_hash.as_ref();
-    url_safe_encode(&digest)
+    url_safe_encode(digest)
 }
 
 pub async fn renew_certificate(

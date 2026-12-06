@@ -96,10 +96,10 @@ impl<'a> MakeWriter<'a> for ProxyAuthFileMakeWriter {
 /// Safe to call even if no "local"-transport log line was ever written
 /// (the `OnceLock` is simply still empty).
 pub fn flush_proxyauth_log() {
-    if let Some(lock) = PROXYAUTH_LOG_FILE.get() {
-        if let Ok(mut w) = lock.lock() {
-            let _ = w.flush();
-        }
+    if let Some(lock) = PROXYAUTH_LOG_FILE.get()
+        && let Ok(mut w) = lock.lock()
+    {
+        let _ = w.flush();
     }
 }
 
@@ -160,7 +160,9 @@ impl<'a> MakeWriter<'a> for ChannelLogWriter {
 
 pub async fn log_collector(mut rx: UnboundedReceiver<String>, max_logs: usize) {
     while let Some(log) = rx.recv().await {
-        let mut logs = LOG_BUFFER.lock().unwrap();
+        // Recover from a poisoned lock: the buffer contents are plain
+        // Strings, a panic elsewhere can't corrupt them.
+        let mut logs = LOG_BUFFER.lock().unwrap_or_else(|e| e.into_inner());
         logs.push_back(log);
         while logs.len() > max_logs {
             logs.pop_front();
@@ -180,7 +182,7 @@ pub async fn get_logs(req: HttpRequest, data: web::Data<AppState>) -> impl Respo
     // mutex across response construction would block every worker
     // trying to write a log line.
     let body: String = {
-        let logs = LOG_BUFFER.lock().unwrap();
+        let logs = LOG_BUFFER.lock().unwrap_or_else(|e| e.into_inner());
         logs.iter().map(|s| s.as_str()).collect()
     };
 

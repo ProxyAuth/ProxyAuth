@@ -37,10 +37,9 @@ impl Middleware for CorsMiddleware {
                     let origin_trimmed = origin_str.trim_end_matches('/').to_ascii_lowercase();
                     if cors.iter().any(|allowed| {
                         allowed.trim_end_matches('/').to_ascii_lowercase() == origin_trimmed
-                    }) {
-                        if let Ok(hval) = HeaderValue::from_str(&origin_str) {
-                            res.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, hval);
-                        }
+                    }) && let Ok(hval) = HeaderValue::from_str(&origin_str)
+                    {
+                        res.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, hval);
                     }
                 }
             }

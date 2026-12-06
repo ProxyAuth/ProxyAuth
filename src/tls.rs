@@ -24,6 +24,12 @@ use std::{
 use tokio::{sync::mpsc, task, time::sleep};
 use tracing::{info, warn};
 
+/// Shared TLS session-resumption state (memory cache + ticket key).
+type ResumptionState = (
+    Arc<dyn rustls::server::StoresServerSessions>,
+    Option<Arc<dyn rustls::server::ProducesTickets>>,
+);
+
 static LAST_LOGS: Lazy<Mutex<HashMap<String, Instant>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 
 /// `tag` identifies *which* watcher is logging (e.g. the cert file
@@ -32,7 +38,8 @@ static LAST_LOGS: Lazy<Mutex<HashMap<String, Instant>>> = Lazy::new(|| Mutex::ne
 /// watcher would share the same rate-limit slot and silently mask
 /// each other's "watching ..."/"reloaded" messages.
 fn rate_limited_log(tag: &str, period: Duration, msg: String) {
-    let mut logs = LAST_LOGS.lock().unwrap();
+    // Recover from a poisoned lock: the map holds plain timestamps.
+    let mut logs = LAST_LOGS.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
     let do_log = match logs.get(tag) {
         Some(&last) => now.duration_since(last) > period,
@@ -179,14 +186,8 @@ fn wildcard_covers(pattern: &str, host: &str) -> bool {
 /// and tickets (TLS 1.3, stateless server-side), it is resumed in one
 /// round-trip, without a signature. Ticket keys are renewed
 /// automatically by rustls.
-fn shared_resumption() -> (
-    Arc<dyn rustls::server::StoresServerSessions>,
-    Option<Arc<dyn rustls::server::ProducesTickets>>,
-) {
-    static RESUMPTION: std::sync::OnceLock<(
-        Arc<dyn rustls::server::StoresServerSessions>,
-        Option<Arc<dyn rustls::server::ProducesTickets>>,
-    )> = std::sync::OnceLock::new();
+fn shared_resumption() -> ResumptionState {
+    static RESUMPTION: std::sync::OnceLock<ResumptionState> = std::sync::OnceLock::new();
     RESUMPTION
         .get_or_init(|| {
             let cache: Arc<dyn rustls::server::StoresServerSessions> =
@@ -407,7 +408,7 @@ async fn watch_cert_key(
     Ok(())
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // public API for future use; currently unused
 pub fn check_port(addr: &str) -> bool {
     TcpListener::bind(addr).is_ok()
 }

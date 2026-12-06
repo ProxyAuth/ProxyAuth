@@ -89,30 +89,29 @@ pub async fn userinfo_handler(req: HttpRequest, data: web::Data<AppState>) -> Ht
     let mut response = Map::new();
     response.insert("sub".to_string(), Value::String(claims.sub.clone()));
 
-    if scopes.contains(&"email") || scopes.contains(&"profile") {
-        if let Some(user) = data
+    if (scopes.contains(&"email") || scopes.contains(&"profile"))
+        && let Some(user) = data
             .config
             .combined_users()
             .into_iter()
             .find(|u| u.username == claims.sub)
+    {
+        if scopes.contains(&"email")
+            && let Some(emails) = &user.email
         {
-            if scopes.contains(&"email") {
-                if let Some(emails) = &user.email {
-                    let chosen = emails.iter().find(|e| e.primary).or(emails.first());
-                    if let Some(entry) = chosen {
-                        response.insert("email".to_string(), Value::String(entry.address.clone()));
-                        response.insert("email_verified".to_string(), Value::Bool(true));
-                    }
-                }
+            let chosen = emails.iter().find(|e| e.primary).or(emails.first());
+            if let Some(entry) = chosen {
+                response.insert("email".to_string(), Value::String(entry.address.clone()));
+                response.insert("email_verified".to_string(), Value::Bool(true));
             }
-            if scopes.contains(&"profile") {
-                // `name` falls back to the username itself — ProxyAuth's
-                // own User model has no separate display-name field to
-                // draw from, and `sub` (already required regardless of
-                // scope) is the only stable identifier every relying
-                // party already has anyway.
-                response.insert("name".to_string(), Value::String(user.username.clone()));
-            }
+        }
+        if scopes.contains(&"profile") {
+            // `name` falls back to the username itself — ProxyAuth's
+            // own User model has no separate display-name field to
+            // draw from, and `sub` (already required regardless of
+            // scope) is the only stable identifier every relying
+            // party already has anyway.
+            response.insert("name".to_string(), Value::String(user.username.clone()));
         }
     }
 

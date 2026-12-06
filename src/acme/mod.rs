@@ -43,7 +43,7 @@ impl ManagedVhost {
     /// is built, so that target's dead-code pass cannot see the use.
     /// Same situation as the two annotated functions in
     /// `network::proxy`.
-    #[allow(dead_code)]
+    #[allow(dead_code)] // used by this module's tests
     pub fn primary(&self) -> &str {
         self.names
             .first()
@@ -280,7 +280,7 @@ pub fn collect_all_vhost_certs(routes: &[RouteRule]) -> Vec<ManagedVhost> {
             // `certbot check all`.
             match out
                 .iter_mut()
-                .find(|mv: &&mut ManagedVhost| mv.cert_path == PathBuf::from(cert))
+                .find(|mv: &&mut ManagedVhost| mv.cert_path == *cert)
             {
                 Some(mv) => mv.names.push(host),
                 None => out.push(ManagedVhost {

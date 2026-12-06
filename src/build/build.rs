@@ -1,4 +1,3 @@
-use blake3;
 // rand 0.10: `RngCore` is called `Rng`, and the old `Rng` (convenience
 // methods) is called `RngExt`. `ChaCha8Rng` comes from `rand` via the
 // `chacha` feature, which avoids pulling in a second `rand_core` into
@@ -94,7 +93,7 @@ fn main() {
     println!("cargo:rustc-env=id={}", identity_str);
 
     // SHUFFLE BUILD
-    let mut fields = vec![
+    let mut fields = [
         "username".to_string(),
         "secret_with_timestamp".to_string(),
         "build_time".to_string(),
@@ -150,8 +149,7 @@ fn is_yanked_version(version: &str) -> bool {
         }
     };
 
-    match data.get(version).and_then(|v| v.as_str()) {
-        Some("yank") => true,
-        _ => false,
-    }
+    data.get(version)
+        .and_then(|v| v.as_str())
+        .is_some_and(|v| v == "yank")
 }

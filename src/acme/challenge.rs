@@ -372,7 +372,7 @@ pub fn lookup(vhost: &str, token: &str) -> Option<String> {
 
     let age = now() - entry.published_at;
 
-    if age < 0 || age > MAX_ENTRY_AGE_SECS {
+    if !(0..=MAX_ENTRY_AGE_SECS).contains(&age) {
         tracing::warn!(
             vhost = %vhost,
             token = %token,

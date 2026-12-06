@@ -29,6 +29,12 @@ pub struct AllTokenUsage {
     pub tokens: Vec<TokenUsage>,
 }
 
+impl Default for CounterToken {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CounterToken {
     pub fn new() -> Self {
         Self {

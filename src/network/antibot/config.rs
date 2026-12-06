@@ -44,7 +44,7 @@ impl CoreUsage {
 
     /// The computation the page performs, for a given number of cores (the
     /// JavaScript does the same; used for tests and documentation).
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code))] // used by tests/tests_network/antibot.rs
     pub fn threads(self, cores: u32) -> u32 {
         match self {
             CoreUsage::Full => cores.max(1),
@@ -873,7 +873,7 @@ enum Loose {
 
 fn loose_u8(v: Loose) -> Result<u8, String> {
     match v {
-        Loose::N(n) if n >= 0.0 && n <= 255.0 && n.fract() == 0.0 => Ok(n as u8),
+        Loose::N(n) if (0.0..=255.0).contains(&n) && n.fract() == 0.0 => Ok(n as u8),
         Loose::S(s) => s
             .trim()
             .parse::<u8>()
@@ -935,6 +935,12 @@ pub struct Traffic {
     buckets: Mutex<[(u64, u64); 60]>,
 }
 
+impl Default for Traffic {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Traffic {
     pub fn new() -> Self {
         Self {
@@ -993,18 +999,17 @@ impl Page {
     }
     pub fn html(&self) -> String {
         let mut c = self.cached.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(p) = &self.path {
-            if c.2.elapsed() >= Duration::from_secs(5) {
-                c.2 = Instant::now();
-                let mtime = std::fs::metadata(p).and_then(|m| m.modified()).ok();
-                if mtime != c.1 {
-                    if let Ok(h) = std::fs::read_to_string(p) {
-                        if h.contains("{{ script }}") || h.contains("{{script}}") {
-                            c.0 = h;
-                            c.1 = mtime;
-                        }
-                    }
-                }
+        if let Some(p) = &self.path
+            && c.2.elapsed() >= Duration::from_secs(5)
+        {
+            c.2 = Instant::now();
+            let mtime = std::fs::metadata(p).and_then(|m| m.modified()).ok();
+            if mtime != c.1
+                && let Ok(h) = std::fs::read_to_string(p)
+                && (h.contains("{{ script }}") || h.contains("{{script}}"))
+            {
+                c.0 = h;
+                c.1 = mtime;
             }
         }
         c.0.clone()

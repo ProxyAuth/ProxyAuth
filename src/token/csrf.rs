@@ -21,6 +21,12 @@ use tokio::time::{MissedTickBehavior, interval};
 
 pub static PURGE_HOOK: AtomicUsize = AtomicUsize::new(0);
 
+impl Default for CsrfNonceStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CsrfNonceStore {
     pub fn new() -> Self {
         Self {
@@ -87,7 +93,7 @@ impl IntoStdDuration for time::Duration {
     }
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // used by tests/tests_token/csrf.rs
 pub fn spawn_csrf_purger_for_tests(store: CsrfNonceStore, period: impl IntoStdDuration) {
     let period_std: std::time::Duration = period.into_std();
 
@@ -114,7 +120,7 @@ pub fn spawn_csrf_purger_for_tests(store: CsrfNonceStore, period: impl IntoStdDu
     }
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // used by tests/tests_token/csrf.rs
 pub fn spawn_csrf_purger_for_tests_with_notify(
     store: CsrfNonceStore,
     period: std::time::Duration,
@@ -158,12 +164,12 @@ fn purge_and_count(store: &CsrfNonceStore) -> usize {
 }
 
 impl CsrfNonceStore {
-    #[allow(dead_code)]
+    #[allow(dead_code)] // used by tests/tests_token/csrf.rs
     pub fn clear_for_tests(&self) {
         self.used.clear();
     }
 
-    #[allow(dead_code)]
+    #[allow(dead_code)] // used by tests/tests_token/csrf.rs
     pub fn insert_expired_for_tests(&self, key: &str) {
         use time::Duration;
         use time::OffsetDateTime;
@@ -207,12 +213,10 @@ pub fn validate_csrf_token(
         .headers()
         .get("X-CSRF-Token")
         .or_else(|| req.headers().get("X-CSRFToken"))
+        && let Ok(token_str) = header_token.to_str()
+        && verify_csrf_token(secret, token_str)
     {
-        if let Ok(token_str) = header_token.to_str() {
-            if verify_csrf_token(secret, token_str) {
-                return true;
-            }
-        }
+        return true;
     }
 
     // Access headers via &str (historical: avoided the http 0.2 vs 1.x conflict from the actix era)
@@ -224,20 +228,18 @@ pub fn validate_csrf_token(
 
     let ct_lower = content_type.to_ascii_lowercase();
 
-    if ct_lower.starts_with("application/x-www-form-urlencoded") {
-        if let Ok(body_str) = std::str::from_utf8(body) {
-            if let Some(token) = get_form_param(body_str, "csrf_token") {
-                return verify_csrf_token(secret, &token);
-            }
-        }
+    if ct_lower.starts_with("application/x-www-form-urlencoded")
+        && let Ok(body_str) = std::str::from_utf8(body)
+        && let Some(token) = get_form_param(body_str, "csrf_token")
+    {
+        return verify_csrf_token(secret, &token);
     }
 
-    if ct_lower.starts_with("application/json") {
-        if let Ok(body_str) = std::str::from_utf8(body) {
-            if let Some(token) = extract_json_csrf_token(body_str) {
-                return verify_csrf_token(secret, &token);
-            }
-        }
+    if ct_lower.starts_with("application/json")
+        && let Ok(body_str) = std::str::from_utf8(body)
+        && let Some(token) = extract_json_csrf_token(body_str)
+    {
+        return verify_csrf_token(secret, &token);
     }
 
     if ct_lower.starts_with("multipart/form-data") {
@@ -248,12 +250,11 @@ pub fn validate_csrf_token(
 }
 
 fn extract_json_csrf_token(json_str: &str) -> Option<String> {
-    if let Ok(json) = serde_json::from_str::<serde_json::Value>(json_str) {
-        if let Some(token) = json.get("csrf_token") {
-            if let Some(token_str) = token.as_str() {
-                return Some(token_str.to_string());
-            }
-        }
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(json_str)
+        && let Some(token) = json.get("csrf_token")
+        && let Some(token_str) = token.as_str()
+    {
+        return Some(token_str.to_string());
     }
     None
 }
@@ -314,13 +315,13 @@ pub fn verify_csrf_token(secret: &str, token: &str) -> bool {
     let key = blake3::hash(secret.as_bytes());
     let expected = blake3::keyed_hash(key.as_bytes(), &payload);
 
-    if expected.as_bytes().len() != sig_b.len() || {
-        let mut result = 0u8;
-        for i in 0..expected.as_bytes().len() {
-            result |= expected.as_bytes()[i] ^ sig_b[i];
-        }
-        result != 0
-    } {
+    if expected.as_bytes().len() != sig_b.len()
+        || expected
+            .as_bytes()
+            .iter()
+            .zip(sig_b)
+            .any(|(a, b)| a ^ b != 0)
+    {
         return false;
     }
 
@@ -329,10 +330,10 @@ pub fn verify_csrf_token(secret: &str, token: &str) -> bool {
 
 fn get_form_param(body_utf8: &str, name: &str) -> Option<String> {
     for pair in body_utf8.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            if k == name {
-                return Some(crate::encoders::urlencoding::decode_url(v));
-            }
+        if let Some((k, v)) = pair.split_once('=')
+            && k == name
+        {
+            return Some(crate::encoders::urlencoding::decode_url(v));
         }
     }
     None

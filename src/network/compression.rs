@@ -399,12 +399,12 @@ impl Middleware for Compress {
             // since the whole point of a ceiling is usually to avoid
             // ever buffering a very large body just to decide not to
             // compress it.
-            if let BodySize::Sized(n) = res.response().body().size() {
-                if n < cfg.min_size as u64 || cfg.exceeds_max_size(n as usize) {
-                    let mut res = res.map_into_boxed_body();
-                    append_vary(&mut res);
-                    return Ok(res);
-                }
+            if let BodySize::Sized(n) = res.response().body().size()
+                && (n < cfg.min_size as u64 || cfg.exceeds_max_size(n as usize))
+            {
+                let mut res = res.map_into_boxed_body();
+                append_vary(&mut res);
+                return Ok(res);
             }
 
             let (http_req, mut head) = res.into_parts();
@@ -450,13 +450,9 @@ impl Middleware for Compress {
                 // slow compression can't hold a tokio worker (and every
                 // other connection scheduled on it) hostage.
                 let data = original.clone();
-                let out =
-                    match tokio::task::spawn_blocking(move || compress_sync(&data, algo, level))
-                        .await
-                    {
-                        Ok(v) => v,
-                        Err(_) => None,
-                    };
+                let out = tokio::task::spawn_blocking(move || compress_sync(&data, algo, level))
+                    .await
+                    .unwrap_or_default();
                 CompressedCache::store_in(cache, cache_key, &original, out)
             } else {
                 let out = compress_sync(&original, algo, level);

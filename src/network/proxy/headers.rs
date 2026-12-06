@@ -98,8 +98,8 @@ pub fn is_trusted_ip(ip: &IpAddr, config: &AppConfig) -> bool {
     match &config.trust_proxy_forward_for {
         None => false,
         Some(trusted) => trusted.iter().any(|entry| {
-            entry.parse::<IpAddr>().map_or(false, |t| &t == ip)
-                || entry.parse::<IpNet>().map_or(false, |net| net.contains(ip))
+            entry.parse::<IpAddr>().is_ok_and(|t| &t == ip)
+                || entry.parse::<IpNet>().is_ok_and(|net| net.contains(ip))
         }),
     }
 }
@@ -437,16 +437,30 @@ pub async fn resolve_redirect_protect_response(
 /// is called: a backend that can't be reached, or doesn't answer the
 /// way it's expected to, is not the same as one that confirmed the
 /// session is valid.
-pub async fn check_backend_session(
-    target: &str,
-    check_path: &str,
-    type_return: CheckReturnType,
-    expected_status: Option<u16>,
-    expected_field: Option<&str>,
-    expected_value: Option<&str>,
-    req: &HttpRequest,
-    data: &web::Data<AppState>,
-) -> bool {
+/// Parameters for [`check_backend_session`], grouped to keep the
+/// signature small.
+pub struct SessionCheck<'a> {
+    pub target: &'a str,
+    pub check_path: &'a str,
+    pub type_return: CheckReturnType,
+    pub expected_status: Option<u16>,
+    pub expected_field: Option<&'a str>,
+    pub expected_value: Option<&'a str>,
+    pub req: &'a HttpRequest,
+    pub data: &'a web::Data<AppState>,
+}
+
+pub async fn check_backend_session(ctx: SessionCheck<'_>) -> bool {
+    let SessionCheck {
+        target,
+        check_path,
+        type_return,
+        expected_status,
+        expected_field,
+        expected_value,
+        req,
+        data,
+    } = ctx;
     let uri_str = format!("{}{}", target.trim_end_matches('/'), check_path);
     let Ok(uri) = Uri::from_str(&uri_str) else {
         warn!("redirect_protect: invalid check_path URI \"{uri_str}\"");

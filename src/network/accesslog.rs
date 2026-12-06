@@ -190,6 +190,10 @@ pub enum Field {
     Route,
     Time,
     ErrorDetail,
+    GeoAsn,
+    GeoAsnName,
+    GeoCity,
+    GeoCountry,
 }
 
 impl Field {
@@ -216,6 +220,10 @@ impl Field {
             "route" => Field::Route,
             "time" | "timestamp" => Field::Time,
             "error_detail" | "error-detail" | "error" => Field::ErrorDetail,
+            "geo_asn" | "geo-asn" => Field::GeoAsn,
+            "geo_asn_name" | "geo-asn-name" => Field::GeoAsnName,
+            "geo_city" | "geo-city" => Field::GeoCity,
+            "geo_country" | "geo-country" => Field::GeoCountry,
             _ => return None,
         })
     }
@@ -241,17 +249,17 @@ pub fn compile_format(fmt: &str) -> Vec<Segment> {
     let mut i = 0usize;
 
     while i < bytes.len() {
-        if bytes[i] == b'[' {
-            if let Some(rel_end) = fmt[i + 1..].find(']') {
-                let name = &fmt[i + 1..i + 1 + rel_end];
-                if let Some(field) = Field::from_name(&name.to_ascii_lowercase()) {
-                    if !literal.is_empty() {
-                        out.push(Segment::Literal(std::mem::take(&mut literal)));
-                    }
-                    out.push(Segment::Field(field));
-                    i += rel_end + 2;
-                    continue;
+        if bytes[i] == b'['
+            && let Some(rel_end) = fmt[i + 1..].find(']')
+        {
+            let name = &fmt[i + 1..i + 1 + rel_end];
+            if let Some(field) = Field::from_name(&name.to_ascii_lowercase()) {
+                if !literal.is_empty() {
+                    out.push(Segment::Literal(std::mem::take(&mut literal)));
                 }
+                out.push(Segment::Field(field));
+                i += rel_end + 2;
+                continue;
             }
         }
         // Push one char (not one byte) so multi-byte UTF-8 separators
@@ -287,6 +295,9 @@ pub struct RequiredFields {
     pub host: bool,
     pub cpu_usage: bool,
     pub memory_usage: bool,
+    /// True when any `[geo_*]` field is present in the compiled format;
+    /// gates the per-request GeoIP lookup in `emit`.
+    pub geo: bool,
 }
 
 static REQUIRED: OnceLock<RequiredFields> = OnceLock::new();
@@ -473,10 +484,10 @@ impl ShardedFile {
 
     fn flush(&self) {
         for shard in self.shards.iter() {
-            if let Ok(mut guard) = shard.lock() {
-                if let Some(w) = guard.as_mut() {
-                    let _ = w.flush();
-                }
+            if let Ok(mut guard) = shard.lock()
+                && let Some(w) = guard.as_mut()
+            {
+                let _ = w.flush();
             }
         }
     }
@@ -492,6 +503,7 @@ impl VhostLogWriter {
     /// Creates an empty writer map.  Actual files are opened lazily on
     /// first write so that per-route `log_file` values from
     /// `routes.yml` don't all need to be known at startup.
+    #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         Self {
             files: std::sync::RwLock::new(HashMap::new()),
@@ -617,6 +629,9 @@ pub fn init(config: &AppConfig) {
                 Field::Host => req.host = true,
                 Field::CpuUsage => req.cpu_usage = true,
                 Field::MemoryUsage => req.memory_usage = true,
+                Field::GeoAsn | Field::GeoAsnName | Field::GeoCity | Field::GeoCountry => {
+                    req.geo = true
+                }
                 _ => {}
             }
         }
@@ -642,6 +657,12 @@ pub fn init(config: &AppConfig) {
     if needs_sampler && config.logging.enabled {
         let interval = config.logging.resource_sample_interval_secs.max(1);
         tokio::spawn(resource_sampler(interval));
+    }
+
+    // Initialize the GeoIP module if enabled.
+    if config.geoip.enabled {
+        super::geoip::init(&config.geoip.db_path);
+        super::geoip::sync::spawn_sync_task(config);
     }
 }
 
@@ -691,7 +712,7 @@ impl Middleware for AccessLogger {
         // pass-through future — no captures, no timer, no allocation.
         if !state.config.logging.enabled {
             let fut = next.call(req);
-            return Box::pin(async move { fut.await });
+            return Box::pin(fut);
         }
 
         // Resolved once here rather than in the formatter so the
@@ -705,7 +726,7 @@ impl Middleware for AccessLogger {
         // has run.
         if !state.config.logging.vhost_enabled(&vhost) {
             let fut = next.call(req);
-            return Box::pin(async move { fut.await });
+            return Box::pin(fut);
         }
 
         let captured = {
@@ -870,23 +891,20 @@ fn route_logging_enabled(state: &web::Data<AppState>, ctx: Option<&LogContext>) 
 /// → `logging.log_file` (global default).
 fn resolve_log_file(state: &web::Data<AppState>, ctx: Option<&LogContext>, vhost: &str) -> String {
     // Per-route override (set in routes.yml).
-    if let Some(idx) = ctx.and_then(|c| c.route_idx) {
-        if let Some(rule) = state.routes.routes.get(idx) {
-            if let Some(ref lf) = rule.log_file {
-                if !lf.is_empty() {
-                    return lf.clone();
-                }
-            }
-        }
+    if let Some(idx) = ctx.and_then(|c| c.route_idx)
+        && let Some(rule) = state.routes.routes.get(idx)
+        && let Some(ref lf) = rule.log_file
+        && !lf.is_empty()
+    {
+        return lf.clone();
     }
 
     // Per-vhost override (from config.json).
-    if let Some(entry) = state.config.logging.vhosts.get(vhost) {
-        if let Some(ref lf) = entry.log_file {
-            if !lf.is_empty() {
-                return lf.clone();
-            }
-        }
+    if let Some(entry) = state.config.logging.vhosts.get(vhost)
+        && let Some(ref lf) = entry.log_file
+        && !lf.is_empty()
+    {
+        return lf.clone();
     }
 
     // Global default.
@@ -908,6 +926,13 @@ fn emit(
 
     // Roughly the length of a rendered line, to avoid regrowing.
     let mut line = String::with_capacity(160);
+
+    // Compute the GeoIP lookup once per request, only if any geo field is present.
+    let geo = if required_fields().geo {
+        super::geoip::lookup(c.ip.parse().unwrap_or(std::net::IpAddr::from([0, 0, 0, 0])))
+    } else {
+        std::sync::Arc::new(super::geoip::GeoInfo::unknown())
+    };
 
     for seg in segments {
         match seg {
@@ -955,6 +980,10 @@ fn emit(
                     line.push_str(ctx.and_then(|c| c.error_detail.as_deref()).unwrap_or("-"))
                 }
                 Field::Time => push_local_time(&mut line),
+                Field::GeoAsn => line.push_str(&geo.asn),
+                Field::GeoAsnName => line.push_str(&geo.asn_name),
+                Field::GeoCity => line.push_str(&geo.city),
+                Field::GeoCountry => line.push_str(&geo.country),
             },
         }
     }
@@ -967,10 +996,10 @@ fn emit(
 
     // Per-vhost/route file writer: if this request resolved to a
     // dedicated log file, also write the same pre-rendered line there.
-    if !log_file.is_empty() {
-        if let Some(writers) = VHOST_WRITERS.get() {
-            writers.write(log_file, &line);
-        }
+    if !log_file.is_empty()
+        && let Some(writers) = VHOST_WRITERS.get()
+    {
+        writers.write(log_file, &line);
     }
 }
 

@@ -130,7 +130,7 @@ struct TokenSuccessResponse {
 fn verify_pkce(code_verifier: &str, code_challenge: &str) -> bool {
     let hash_obj = ring::digest::digest(&ring::digest::SHA256, code_verifier.as_bytes());
     let hash = hash_obj.as_ref();
-    let computed = b64_encode(&hash);
+    let computed = b64_encode(hash);
     computed.len() == code_challenge.len() && {
         let mut result = 0u8;
         for i in 0..computed.len() {

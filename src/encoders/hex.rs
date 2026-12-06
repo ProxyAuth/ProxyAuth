@@ -15,7 +15,7 @@ pub fn encode_hex(data: &[u8]) -> String {
 /// Decode a hexadecimal string
 pub fn decode_hex(s: &str) -> Vec<u8> {
     let s = s.trim();
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return vec![];
     }
 

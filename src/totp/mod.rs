@@ -9,17 +9,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Hashing algorithm for TOTP
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // SHA1/SHA256 used by method_otp.rs and tests; SHA512 is production default
 pub enum Algorithm {
-    #[allow(dead_code)]
     SHA1,
-    #[allow(dead_code)]
     SHA256,
     SHA512,
 }
 
 impl Algorithm {
     /// Algorithm name (for OTPAUTH URIs)
-    #[allow(dead_code)]
+    #[allow(dead_code)] // kept for API completeness; not used in production
     pub fn name(&self) -> &'static str {
         match self {
             Algorithm::SHA1 => "SHA1",
@@ -30,10 +29,15 @@ impl Algorithm {
 }
 
 /// TOTP structure
+// `TOTP` keeps the protocol's own capitalization (RFC 6238).
+#[allow(clippy::upper_case_acronyms)]
 pub struct TOTP {
     algorithm: Algorithm,
     digits: u32,
-    #[allow(dead_code)]
+    /// Drift tolerance (in periods). Stored for API completeness;
+    /// the generate/validate methods accept an explicit tolerance
+    /// argument instead.
+    #[allow(dead_code)] // stored but never read; generate/validate use explicit tolerance
     skew: u32,
     period: u64,
     secret: Vec<u8>,
@@ -55,7 +59,7 @@ impl TOTP {
         period: u64,
         secret: Vec<u8>,
     ) -> Result<Self, String> {
-        if digits < 4 || digits > 10 {
+        if !(4..=10).contains(&digits) {
             return Err("digits must be between 4 and 10".to_string());
         }
         if period == 0 {
@@ -76,7 +80,7 @@ impl TOTP {
 
     /// Generates the TOTP code for the current timestamp
     pub fn generate(&self, now: SystemTime) -> String {
-        let now_secs = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as u64;
+        let now_secs = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
 
         self.generate_at(now_secs)
     }
@@ -101,9 +105,9 @@ impl TOTP {
         // Dynamic truncation (RFC 4226)
         let offset = (hmac_bytes[hmac_bytes.len() - 1] & 0xf) as usize;
         let code = ((hmac_bytes[offset] & 0x7f) as u32)
-            | ((hmac_bytes[offset + 1] & 0xff) as u32) << 8
-            | ((hmac_bytes[offset + 2] & 0xff) as u32) << 16
-            | ((hmac_bytes[offset + 3] & 0xff) as u32) << 24;
+            | (hmac_bytes[offset + 1] as u32) << 8
+            | (hmac_bytes[offset + 2] as u32) << 16
+            | (hmac_bytes[offset + 3] as u32) << 24;
 
         // Modulo 10^digits
         let modulus = 10u32.pow(self.digits);
@@ -114,9 +118,9 @@ impl TOTP {
     }
 
     /// Verifies a TOTP code with drift tolerance
-    #[allow(dead_code)]
+    #[allow(dead_code)] // available for callers; production uses generate() + manual comparison
     pub fn verify(&self, code: &str, now: SystemTime) -> bool {
-        let now_secs = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as u64;
+        let now_secs = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
 
         // Check with a skew window
         for offset in 0..=self.skew {
@@ -143,7 +147,7 @@ impl TOTP {
 }
 
 /// Constant-time comparison for security
-#[allow(dead_code)]
+#[allow(dead_code)] // used by verify() above; both unused in production
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;

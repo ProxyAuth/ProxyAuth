@@ -1,4 +1,4 @@
-use super::headers::{check_backend_session, is_secure_request};
+use super::headers::{SessionCheck, check_backend_session, is_secure_request};
 use crate::config::config::RouteRule;
 use crate::hyper_web::{HttpRequest, HttpResponse, http::header, web};
 use crate::network::canonical_url::canonicalize_path_for_match;
@@ -574,10 +574,10 @@ pub fn looks_like_api_call(req: &HttpRequest) -> bool {
         return true;
     }
 
-    if let Some(mode) = headers.get("sec-fetch-mode").and_then(|v| v.to_str().ok()) {
-        if !mode.eq_ignore_ascii_case("navigate") {
-            return true;
-        }
+    if let Some(mode) = headers.get("sec-fetch-mode").and_then(|v| v.to_str().ok())
+        && !mode.eq_ignore_ascii_case("navigate")
+    {
+        return true;
     }
 
     if let Some(accept) = headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()) {
@@ -700,7 +700,7 @@ pub async fn extract_username_for_tags(
             if !is_secure_request(req, &data.config) {
                 return None;
             }
-            crate::network::proxy::request_cookie(&req, "session_token").map(str::to_string)
+            crate::network::proxy::request_cookie(req, "session_token").map(str::to_string)
         })?;
 
     match crate::token::security::validate_token(&token, data, &data.config, ip).await {
@@ -855,16 +855,16 @@ pub async fn apply_hidden_blocks(
         // `hidden_blocks` rule under it — not one backend request
         // per element. Skipped entirely when there's nothing to
         // apply it to.
-        let session_valid = check_backend_session(
-            &rule.target,
-            &pp.check_path,
-            pp.type_return,
-            pp.expected_status,
-            pp.expected_field.as_deref(),
-            pp.expected_value.as_deref(),
+        let session_valid = check_backend_session(SessionCheck {
+            target: &rule.target,
+            check_path: &pp.check_path,
+            type_return: pp.type_return,
+            expected_status: pp.expected_status,
+            expected_field: pp.expected_field.as_deref(),
+            expected_value: pp.expected_value.as_deref(),
             req,
             data,
-        )
+        })
         .await;
         for hb in &pp.hidden_blocks {
             let Some((start, end)) = find_matching_tag(&html, &hb.html_tag) else {

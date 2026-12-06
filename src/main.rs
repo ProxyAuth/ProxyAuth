@@ -12,28 +12,33 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-mod acme;
-mod adm;
-mod build;
-mod cli;
-mod config;
-mod crypto;
-mod databases;
-mod encoders;
+// Library modules are re-used from the `proxyauth` lib crate instead of
+// being re-declared here. This compiles each module exactly once per
+// build (the lib is linked, not duplicated into the binary crate) and
+// keeps the crate-root path shape (`crate::network::...`, `crate::tls`
+// via the local mods below) unchanged for the rest of this file.
+pub use proxyauth::acme;
+pub use proxyauth::adm;
+pub use proxyauth::build;
+pub use proxyauth::cli;
+pub use proxyauth::config;
+pub use proxyauth::crypto;
+pub use proxyauth::databases;
+pub use proxyauth::encoders;
+pub use proxyauth::hyper_web;
+pub use proxyauth::keystore;
+pub use proxyauth::network;
+pub use proxyauth::proto;
+pub use proxyauth::reset;
+pub use proxyauth::revoke;
+pub use proxyauth::smtp;
+pub use proxyauth::stats;
+pub use proxyauth::token;
+pub use proxyauth::totp;
 
-#[allow(dead_code, unused_imports)]
-mod hyper_web;
-mod keystore;
+// Binary-only modules (intentionally not part of the lib crate).
 mod logs;
-mod network;
-mod proto;
-mod reset;
-mod revoke;
-mod smtp;
-mod stats;
 mod tls;
-mod token;
-mod totp;
 
 use crate::adm::registry_otp::{get_otpauth_uri, get_otpauth_uri_option, reset_otp_route};
 use crate::adm::revoke::revoke_route;
@@ -241,33 +246,33 @@ async fn create_listener(
 async fn acme_http01_responder(
     req: crate::hyper_web::HttpRequest,
 ) -> crate::hyper_web::HttpResponse {
-    if req.method() == crate::hyper_web::http::Method::GET {
-        if let Some(token) = crate::acme::challenge::extract_token(req.path()) {
-            let host = req.connection_info().host().to_string();
-            let vhost = crate::network::proxy::normalize_host(&host);
-            return match crate::acme::challenge::lookup(&vhost, token) {
-                Some(key_authorization) => crate::hyper_web::HttpResponse::Ok()
-                    .append_header(("server", "ProxyAuth"))
-                    .content_type("application/octet-stream")
-                    .body(key_authorization),
-                // A genuinely unknown/expired token must be a plain
-                // 404 — NOT the HTTPS redirect below. Redirecting a
-                // failed challenge lookup just moves the "not found"
-                // problem to the main server on 443, where it can get
-                // entangled with completely unrelated routing rules
-                // (allow_ips, auth, etc.) that were never meant to
-                // apply to ACME validation at all — a real bug this
-                // comment is here specifically to prevent
-                // reintroducing: it once turned a should-be-404 into a
-                // confusing 403 from an `allow_ips`-restricted route.
-                None => crate::hyper_web::HttpResponse::NotFound()
-                    .append_header(("server", "ProxyAuth"))
-                    .finish(),
-            };
-        }
+    if req.method() == crate::hyper_web::http::Method::GET
+        && let Some(token) = crate::acme::challenge::extract_token(req.path())
+    {
+        let host = req.connection_info().host().to_string();
+        let vhost = crate::network::proxy::normalize_host(&host);
+        return match crate::acme::challenge::lookup(&vhost, token) {
+            Some(key_authorization) => crate::hyper_web::HttpResponse::Ok()
+                .append_header(("server", "ProxyAuth"))
+                .content_type("application/octet-stream")
+                .body(key_authorization),
+            // A genuinely unknown/expired token must be a plain
+            // 404 — NOT the HTTPS redirect below. Redirecting a
+            // failed challenge lookup just moves the "not found"
+            // problem to the main server on 443, where it can get
+            // entangled with completely unrelated routing rules
+            // (allow_ips, auth, etc.) that were never meant to
+            // apply to ACME validation at all — a real bug this
+            // comment is here specifically to prevent
+            // reintroducing: it once turned a should-be-404 into a
+            // confusing 403 from an `allow_ips`-restricted route.
+            None => crate::hyper_web::HttpResponse::NotFound()
+                .append_header(("server", "ProxyAuth"))
+                .finish(),
+        };
     }
 
-    let host = crate::network::proxy::normalize_host(&req.connection_info().host().to_string());
+    let host = crate::network::proxy::normalize_host(req.connection_info().host());
     let location = format!("https://{host}{}", req.uri());
     crate::hyper_web::HttpResponse::MovedPermanently()
         .append_header(("server", "ProxyAuth"))
@@ -517,23 +522,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(somaxconn) = fs::read_to_string("/proc/sys/net/core/somaxconn")
         .ok()
         .and_then(|s| s.trim().parse::<u32>().ok())
+        && somaxconn < config.socket_listen
     {
-        if somaxconn < config.socket_listen {
-            eprintln!(
-                "warning: socket_listen is {} but net.core.somaxconn is {somaxconn}: the kernel caps the accept queue at {somaxconn}; raise it with `sysctl -w net.core.somaxconn={}`",
-                config.socket_listen, config.socket_listen
-            );
-        }
+        eprintln!(
+            "warning: socket_listen is {} but net.core.somaxconn is {somaxconn}: the kernel caps the accept queue at {somaxconn}; raise it with `sysctl -w net.core.somaxconn={}`",
+            config.socket_listen, config.socket_listen
+        );
     }
 
     // Keys nothing reads are ignored by the parser; say so, instead of
     // letting a misspelt setting silently do nothing.
-    if let Ok(raw) = fs::read_to_string("/etc/proxyauth/config/config.json") {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
-            for unknown in config::unknown_keys::check_app_config(&value, &config) {
-                eprintln!("warning: {unknown}");
-                warn!("{unknown}");
-            }
+    if let Ok(raw) = fs::read_to_string("/etc/proxyauth/config/config.json")
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
+    {
+        for unknown in config::unknown_keys::check_app_config(&value, &config) {
+            eprintln!("warning: {unknown}");
+            warn!("{unknown}");
         }
     }
 
@@ -945,15 +949,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    let redirect_protect_url_ips: Arc<
-        DashMap<
-            String,
-            (
-                Vec<crate::network::ipnet::IpNet>,
-                Vec<crate::network::ipnet::IpNet>,
-            ),
-        >,
-    > = Arc::new(DashMap::new());
+    let redirect_protect_url_ips: crate::config::config::UrlIpLists = Arc::new(DashMap::new());
     let any_redirect_protect_urls = routes.routes.iter().any(|r| {
         r.redirect_protect
             .as_ref()
@@ -1056,16 +1052,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         match logs {
             "loki" => {
-                let host = config.log.get("host").expect("Missing Loki host config");
-                let url = Url::parse(host).expect("Invalid Loki URL");
+                let host = match config.log.get("host") {
+                    Some(h) => h,
+                    None => {
+                        eprintln!("loki log type requires a 'host' entry in config.json");
+                        process::exit(1);
+                    }
+                };
+                let url = match Url::parse(host) {
+                    Ok(u) => u,
+                    Err(e) => {
+                        eprintln!("Invalid Loki URL '{host}' in config.json: {e}");
+                        process::exit(1);
+                    }
+                };
 
-                let (loki_layer, task) = tracing_loki::builder()
+                let (loki_layer, task) = match tracing_loki::builder()
                     .label("app", "proxyauth")
                     .expect("builder failed")
                     .extra_field("pid", format!("{}", process::id()))
                     .expect("extra_field failed")
                     .build_url(url)
-                    .expect("build_url failed");
+                {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        eprintln!("Invalid Loki configuration (host '{host}'): {e}");
+                        process::exit(1);
+                    }
+                };
 
                 let loki_filter = tracing_subscriber::filter::filter_fn(|meta| {
                     meta.target().starts_with("proxyauth")
@@ -1086,11 +1100,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "http" => {
                 let (tx, rx) = unbounded_channel::<String>();
 
-                let max_logs = config
-                    .log
-                    .get("write_max_logs")
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .expect("Invalid write_max_logs");
+                let max_logs = match config.log.get("write_max_logs") {
+                    None => {
+                        eprintln!("http log type requires a 'write_max_logs' entry in config.json");
+                        process::exit(1);
+                    }
+                    Some(v) => match v.parse::<usize>() {
+                        Ok(n) => n,
+                        Err(_) => {
+                            eprintln!("Invalid write_max_logs '{v}' in config.json: not a number");
+                            process::exit(1);
+                        }
+                    },
+                };
 
                 if max_logs >= 100_000 {
                     eprintln!("write_max_logs must be < 100000");
@@ -1183,12 +1205,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Old rate limit location: it now lives in routes.yml,
     // per vhost. Signal it rather than ignoring it silently.
-    if let Ok(raw) = fs::read_to_string("/etc/proxyauth/config/config.json") {
-        if raw.contains("\"ratelimit_auth\"") || raw.contains("\"ratelimit_proxy\"") {
-            eprintln!(
-                "warning: config.json: `ratelimit_auth`/`ratelimit_proxy` are no longer read — rate limiting is now configured per vhost with a `ratelimit:` block in routes.yml (see network/ratelimit.rs); remove them from config.json"
-            );
-        }
+    if let Ok(raw) = fs::read_to_string("/etc/proxyauth/config/config.json")
+        && (raw.contains("\"ratelimit_auth\"") || raw.contains("\"ratelimit_proxy\""))
+    {
+        eprintln!(
+            "warning: config.json: `ratelimit_auth`/`ratelimit_proxy` are no longer read — rate limiting is now configured per vhost with a `ratelimit:` block in routes.yml (see network/ratelimit.rs); remove them from config.json"
+        );
     }
 
     // Rate limiters, built once and shared by all

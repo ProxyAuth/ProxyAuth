@@ -386,48 +386,48 @@ pub async fn forward_failover(
     let order_active = build_swrr_order(&active);
     let mut already_checked = AHashSet::default();
 
-    if let Some(resp) = try_backends(
+    let ctx = BackendTry {
         route_key,
-        &order_active,
-        &mut already_checked,
-        &body_bytes,
-        &method,
-        &uri,
-        &headers,
+        body_bytes: &body_bytes,
+        method: &method,
+        uri: &uri,
+        headers: &headers,
         proxy_addr,
-    )
-    .await
-    {
+    };
+    if let Some(resp) = try_backends(&order_active, &mut already_checked, ctx.clone()).await {
         return Ok(resp);
     }
-    if let Some(resp) = try_backends(
-        route_key,
-        &disabled,
-        &mut already_checked,
-        &body_bytes,
-        &method,
-        &uri,
-        &headers,
-        proxy_addr,
-    )
-    .await
-    {
+    if let Some(resp) = try_backends(&disabled, &mut already_checked, ctx).await {
         return Ok(resp);
     }
 
     Err(ForwardError::AllBackendsFailed)
 }
 
+/// Parameters for [`try_backends`], grouped to keep the signature small.
+#[derive(Clone)]
+struct BackendTry<'a> {
+    route_key: &'a str,
+    body_bytes: &'a Bytes,
+    method: &'a Method,
+    uri: &'a Uri,
+    headers: &'a hyper::HeaderMap,
+    proxy_addr: Option<&'a str>,
+}
+
 async fn try_backends(
-    route_key: &str,
     backends: &[&BackendConfig],
     already_checked: &mut AHashSet<String>,
-    body_bytes: &Bytes,
-    method: &Method,
-    uri: &Uri,
-    headers: &hyper::HeaderMap,
-    proxy_addr: Option<&str>,
+    ctx: BackendTry<'_>,
 ) -> Option<Response<BoxBody>> {
+    let BackendTry {
+        route_key,
+        body_bytes,
+        method,
+        uri,
+        headers,
+        proxy_addr,
+    } = ctx;
     for backend in backends {
         let url = &backend.url;
 
@@ -496,7 +496,7 @@ async fn try_forward_to_backend(
     // hop-by-hop.
     for (key, value) in headers.iter() {
         let key_str = key.as_str();
-        if key_str.to_ascii_lowercase() != "host"
+        if !key_str.eq_ignore_ascii_case("host")
             && !crate::network::proxy::is_hop_by_hop_header(key_str)
         {
             builder = builder.header(key, value);

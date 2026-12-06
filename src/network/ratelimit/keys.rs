@@ -21,12 +21,14 @@ use crate::hyper_web::HttpResponse;
 
 // ─── Limiter table (built at startup) ───────────────────
 
+/// Compiled cost rules: (regex, methods, cost).
+type CostRules = Arc<Vec<(Option<regex::Regex>, Vec<String>, u32)>>;
+
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub limiter: Arc<Limiter>,
     pub key: RateLimitKey,
-    /// Compiled cost rules: (regex, methods, cost).
-    pub costs: Arc<Vec<(Option<regex::Regex>, Vec<String>, u32)>>,
+    pub costs: CostRules,
     /// `adaptive` mode.
     pub adaptive: Option<crate::network::ratelimit::config::AdaptiveConfig>,
     /// Cookie name, for `key: cookie`.

@@ -655,14 +655,17 @@ fn ensure_schema_inner(conn: &mut DbConnection) -> Result<(), String> {
 /// rows (queries joined in memory — keeps the raw SQL portable across
 /// both backends without relying on backend-specific aggregate functions
 /// like `string_agg`/`GROUP_CONCAT`).
+/// The five row-batches loaded together by [`load_users`].
+type UserRowBatch = (
+    Vec<DbUserRow>,
+    Vec<UserIdValueRow>,
+    Vec<UserIdValueRow>,
+    Vec<UserIdValueRow>,
+    Vec<UserEmailRow>,
+);
+
 pub fn load_users(conn: &mut DbConnection) -> Result<Vec<User>, String> {
-    let (user_rows, allow_rows, role_rows, group_rows, email_rows): (
-        Vec<DbUserRow>,
-        Vec<UserIdValueRow>,
-        Vec<UserIdValueRow>,
-        Vec<UserIdValueRow>,
-        Vec<UserEmailRow>,
-    ) = match conn {
+    let (user_rows, allow_rows, role_rows, group_rows, email_rows): UserRowBatch = match conn {
         DbConnection::Postgres(c) => (
             sql_query("SELECT id, username, password, otpkey, must_change_password FROM users WHERE deleted = FALSE")
             .load(c)
@@ -1062,7 +1065,7 @@ fn exec_simple(conn: &mut DbConnection, sql: &str) -> Result<(), String> {
 #[derive(QueryableByName)]
 struct ExistsRow {
     #[diesel(sql_type = BigInt)]
-    #[allow(dead_code)]
+    #[allow(dead_code)] // queried but only checked for presence, value never read
     id: i64,
 }
 
@@ -1446,7 +1449,7 @@ pub fn purge_deletion_log(conn: &mut DbConnection, retention_secs: i64) -> Resul
 /// message. Kept as public API for a future caller that just wants
 /// "delete this user" in one call without that level of control (e.g.
 /// an eventual admin HTTP endpoint).
-#[allow(dead_code)]
+#[allow(dead_code)] // public API for future use
 pub fn mark_user_deleted_in_config(cfg: &DatabaseConfig, username: &str) -> Result<(), String> {
     with_connection(cfg, |conn| {
         ensure_schema(conn)?;

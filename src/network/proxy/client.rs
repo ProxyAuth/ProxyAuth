@@ -377,7 +377,7 @@ pub async fn check_static_auth(
             if !is_secure_request(req, &data.config) {
                 return None;
             }
-            crate::network::proxy::request_cookie(&req, "session_token")
+            crate::network::proxy::request_cookie(req, "session_token")
         });
 
     let Some(token_header) = token_header else {

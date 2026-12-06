@@ -152,7 +152,7 @@ pub async fn logout_session(req: HttpRequest, data: web::Data<AppState>) -> Http
         .config
         .logout_redirect_url
         .as_ref()
-        .map_or(true, |s| s.is_empty())
+        .is_none_or(|s| s.is_empty())
     {
         resp.insert_header(ContentType::plaintext());
         resp.body("Session cookie cleared")

@@ -6,7 +6,7 @@ const URL_SAFE_ALPHABET: [u8; 64] =
 
 /// Encode data as standard base64
 pub fn encode_base64(data: &[u8]) -> String {
-    let mut result = String::with_capacity((data.len() + 2) / 3 * 4);
+    let mut result = String::with_capacity(data.len().div_ceil(3) * 4);
     let mut i = 0;
     while i < data.len() {
         let b0 = data[i];
@@ -82,7 +82,7 @@ pub fn decode_base64(s: &str) -> Vec<u8> {
 
 /// Encode as URL-safe base64 (no padding)
 pub fn encode_base64_url_safe(data: &[u8]) -> String {
-    let mut result = String::with_capacity((data.len() + 2) / 3 * 4);
+    let mut result = String::with_capacity(data.len().div_ceil(3) * 4);
     let mut i = 0;
     while i < data.len() {
         let b0 = data[i];

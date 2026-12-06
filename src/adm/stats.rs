@@ -10,22 +10,20 @@ use std::sync::atomic::Ordering;
 use tracing::warn;
 
 fn cors_response(mut resp: HttpResponseBuilder, req: &HttpRequest) -> HttpResponseBuilder {
-    if let Some(origin) = req.headers().get(header::ORIGIN) {
-        if let Ok(origin_str) = origin.to_str() {
-            if let Some(cors_origins) = &req
-                .app_data::<web::Data<AppState>>()
-                .and_then(|data| data.config.cors_origins.as_ref())
-            {
-                let origin_clean = origin_str.trim_end_matches('/');
-                if cors_origins
-                    .iter()
-                    .any(|o| o.trim_end_matches('/') == origin_clean)
-                {
-                    resp.append_header((header::ACCESS_CONTROL_ALLOW_ORIGIN, origin_str));
-                    resp.append_header((header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
-                    resp.append_header((header::ACCESS_CONTROL_MAX_AGE, "3600"));
-                }
-            }
+    if let Some(origin) = req.headers().get(header::ORIGIN)
+        && let Ok(origin_str) = origin.to_str()
+        && let Some(cors_origins) = &req
+            .app_data::<web::Data<AppState>>()
+            .and_then(|data| data.config.cors_origins.as_ref())
+    {
+        let origin_clean = origin_str.trim_end_matches('/');
+        if cors_origins
+            .iter()
+            .any(|o| o.trim_end_matches('/') == origin_clean)
+        {
+            resp.append_header((header::ACCESS_CONTROL_ALLOW_ORIGIN, origin_str));
+            resp.append_header((header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
+            resp.append_header((header::ACCESS_CONTROL_MAX_AGE, "3600"));
         }
     }
     resp
@@ -33,7 +31,7 @@ fn cors_response(mut resp: HttpResponseBuilder, req: &HttpRequest) -> HttpRespon
 
 /// Verifies the `X-Auth-Token: <token>` header against the configured admin token.
 /// Uses constant-time comparison to prevent timing attacks.
-pub(crate) fn is_valid_admin_token(req: &HttpRequest, data: &web::Data<AppState>) -> bool {
+pub fn is_valid_admin_token(req: &HttpRequest, data: &web::Data<AppState>) -> bool {
     let expected = &data.config.token_admin;
     if expected.is_empty() {
         return false;
