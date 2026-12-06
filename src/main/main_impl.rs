@@ -997,6 +997,7 @@ mod tests {
     #[cfg(not(feature = "jemalloc"))]
     #[test]
     fn purge_delay_reaches_mimalloc() {
+        // SAFETY: libmimalloc_sys::mi_option_get is a safe FFI binding
         let before = unsafe { libmimalloc_sys::mi_option_get(MI_OPTION_PURGE_DELAY) };
         if std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
             // Good option targeted: mimalloc v3's documented default.
@@ -1023,6 +1024,7 @@ mod tests {
     #[cfg(feature = "jemalloc")]
     #[test]
     fn purge_delay_reaches_jemalloc() {
+        // SAFETY: tikv_jemalloc_ctl::raw::read is a safe FFI binding
         let read = |name: &[u8]| unsafe { tikv_jemalloc_ctl::raw::read::<isize>(name) }.unwrap();
         apply_purge_delay(Some(0.25));
         assert_eq!(read(b"arenas.dirty_decay_ms\0"), 250);
