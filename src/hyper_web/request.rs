@@ -1,7 +1,7 @@
-//! `HttpRequest` : tête de requête immuable + extensions mutables,
-//! partagée à moindre coût (`Rc`) entre middlewares et handler — même
-//! modèle qu'actix, qui exécute lui aussi chaque requête sur un seul
-//! thread worker.
+//! `HttpRequest`: immutable request head + mutable extensions,
+//! shared at low cost (`Rc`) between middlewares and handler — same
+//! model as actix, which also runs each request on a single
+//! worker thread.
 
 use cookie::Cookie;
 use http::header::{self, HeaderMap};
@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 // ─── Extensions ──────────────────────────────────────────────────────
 
-/// Carte type → valeur, sans contrainte `Send`/`Clone` (contrairement à
+/// type → value map, without `Send`/`Clone` bounds (unlike
 /// `http::Extensions`).
 #[derive(Default)]
 pub struct Extensions {
@@ -82,9 +82,8 @@ struct Inner {
     app_data: Rc<Extensions>,
     app_data_override: Option<Rc<Extensions>>,
     extensions: RefCell<Extensions>,
-    /// Calculés à la première demande puis réutilisés : le chemin d'une
-    /// requête (garde de vhost, rate limit, routage, journal…) les
-    /// interroge plusieurs fois.
+    /// Computed on first request then reused: a request's path (vhost
+    /// guard, rate limit, routing, log…) asks them several times.
     conn_info: OnceCell<ConnectionInfo>,
     cookies: OnceCell<Vec<Cookie<'static>>>,
 }
@@ -104,7 +103,7 @@ impl std::fmt::Debug for HttpRequest {
     }
 }
 
-/// Paramètres de connexion (`req.app_config()` chez actix).
+/// Connection parameters (`req.app_config()` in actix).
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     secure: bool,
@@ -152,7 +151,7 @@ impl HttpRequest {
         }))
     }
 
-    /// Requête dont `app_data` regarde d'abord `extra` (tests).
+    /// Request whose `app_data` looks at `extra` first (tests).
     pub(crate) fn with_app_data_override(self, extra: Rc<Extensions>) -> Self {
         match Rc::try_unwrap(self.0) {
             Ok(mut inner) => {
@@ -187,12 +186,12 @@ impl HttpRequest {
         &self.0.headers
     }
 
-    /// Adresse du pair TCP (jamais déduite d'un en-tête).
+    /// TCP peer address (never derived from a header).
     pub fn peer_addr(&self) -> Option<SocketAddr> {
         self.0.peer_addr
     }
 
-    /// Adresse locale (et donc port) du socket qui a reçu la requête.
+    /// Local address (and thus port) of the socket that received the request.
     pub fn local_addr(&self) -> Option<SocketAddr> {
         self.0.local_addr
     }
@@ -217,7 +216,7 @@ impl HttpRequest {
         self.0.extensions.borrow_mut()
     }
 
-    /// Donnée enregistrée via `App::app_data`.
+    /// Data registered via `App::app_data`.
     pub fn app_data<T: 'static>(&self) -> Option<&T> {
         self.0
             .app_data_override
@@ -226,7 +225,7 @@ impl HttpRequest {
             .or_else(|| self.0.app_data.get::<T>())
     }
 
-    /// Le cookie `name`, cherché dans toutes les lignes `Cookie`.
+    /// The `name` cookie, searched in all `Cookie` lines.
     pub fn cookie(&self, name: &str) -> Option<Cookie<'static>> {
         self.cookies().iter().find(|c| c.name() == name).cloned()
     }
@@ -262,8 +261,7 @@ impl HttpRequest {
     }
 }
 
-/// Accès aux extensions — trait gardé pour les `use ...::HttpMessage`
-/// existants.
+/// Access to extensions — trait kept for existing `use ...::HttpMessage`
 pub trait HttpMessage {
     fn extensions(&self) -> Ref<'_, Extensions>;
     fn extensions_mut(&self) -> RefMut<'_, Extensions>;
@@ -280,8 +278,8 @@ impl HttpMessage for HttpRequest {
 
 // ─── ConnectionInfo ──────────────────────────────────────────────────
 
-/// Même ordre de résolution qu'actix-web 4 : `Forwarded`, puis
-/// `X-Forwarded-*`, puis la requête elle-même.
+/// Same resolution order as actix-web 4: `Forwarded`, then
+/// `X-Forwarded-*`, then the request itself.
 #[derive(Debug, Clone)]
 pub struct ConnectionInfo {
     host: String,
@@ -369,8 +367,8 @@ impl ConnectionInfo {
         &self.scheme
     }
 
-    /// ⚠️ Déduit d'en-têtes falsifiables — à n'utiliser que pour de
-    /// l'affichage/journalisation, comme chez actix.
+    /// ⚠️ Derived from spoofable headers — to use only for
+    /// display/logging, like in actix.
     pub fn realip_remote_addr(&self) -> Option<&str> {
         self.realip_remote_addr.as_deref()
     }

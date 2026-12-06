@@ -7,12 +7,10 @@ repository = "https://git.proxyauth.app/ProxyAuth/ProxyAuth"
 readme = "README.md"
 license = "Apache-2.0"
 description = "Universal Proxy Authentication"
-build = "src/build/build.rs"
 keywords = ["auth", "proxy", "security", "token", "network"]
 categories = ["network-programming", "authentication", "api-bindings", "security"]
 documentation = "https://proxyauth.app"
 rust-version = "1.92"
-
 include = [
     "src/**",
     "Cargo.toml",
@@ -20,12 +18,7 @@ include = [
     "README.md",
     "LICENSE"
 ]
-
-[build]
-rustflags = ["-C", "target-cpu=native"]
-
-[env]
-RUST_TEST_THREADS = "1"
+build = "src/build/build.rs"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tarpaulin)'] }
@@ -44,19 +37,17 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "j
 serde = { version = "1.0", features = ["derive"] }
 serde_yaml = "0.9.33"
 serde_json = { version = "1.0.140", features = ["preserve_order"] }
-base64 = "0.23.1"
-sha2 = "0.11.0-rc.2"
+
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 tracing-loki = { version = "0.2.6", default-features = false, features = ["rustls", "compat-0-2-1"] }
-chrono = { version = "0.4", features = ["serde"] }
-chrono-tz = "0.10.3"
+jiff = { version = "1.0", features = ["serde"] }
+
 tokio = { version = "1", features = ["full"] }
 rand = { version = "0.10", features = ["chacha"] }
 getrandom = "0.3"
-hex = "0.4.3"
+
 chacha20poly1305 = "0.11" # stable version 0.10.1
-quanta = "0.12.5"
 argon2 = "0.6"
 nix = "0.26"
 thiserror = "2.0"
@@ -89,12 +80,10 @@ blake3 = ">=1.8.7"
 # be tested and reviewed on its own.
 zerocrypt = { version = "0.1.9", features = ["cache", "thread-share-vault"] }
 anyhow = "1.0"
-base32 = "0.5.1"
-sequoia-openpgp = { version = "2.1", default-features = false, features = ["crypto-openssl"] }
-data-encoding = "2.3"
-urlencoding = "2.1"
-totp-rs = "5.5"
-ipnet = "2"
+
+sequoia-openpgp = { version = "2.5", default-features = false, features = ["crypto-openssl"] }
+
+
 serde_urlencoded = "0.7"
 ahash = "0.8"
 itoa = "1.0"
@@ -103,20 +92,17 @@ lmdb-rkv = "0.14"
 time = "0.3"
 mime = "0.3"
 flate2 = "1"
-subtle = "2"
 brotli = "3.3"
-lru = "0.16"
+
 quick_cache = "0.7"
-hkdf = "0.13"
 regex = "1"
-serial_test = "3" # it's for coverage code
 notify = "6"
 arc-swap = "1.8.0"
-diesel = { version = "2.3", features = ["postgres", "mysql", "chrono"] }
+diesel = { version = "2.4", features = ["postgres", "mysql", "time"] }
 http = "1"
 hmac = "0.13"
-cookie = { version = "0.18", features = ["percent-encode"] }
-lettre = { version = "0.11.22", default-features = false, features = [ "tokio1-rustls", "builder", "smtp-transport", "ring", "webpki-roots" ] }
+cookie = { version = "0.18.3", features = ["percent-encode"] }
+lettre = { version = "0.11.24", default-features = false, features = [ "tokio1-rustls", "builder", "smtp-transport", "ring", "webpki-roots" ] }
 rpassword = "7.3"
 tokio-tungstenite = { version = "0.30", features = ["connect", "rustls-tls-webpki-roots"] }
 instant-acme = "0.8"
@@ -132,17 +118,8 @@ rand_core = "0.10.1"
 [dependencies.rustls-webpki]
 version = ">=0.103.16, <0.104.0-alpha.1"
 
-[dependencies.webpki-root-certs]
-version = ">=1.0.10"
-
-[dependencies.quinn-proto]
-version = ">=0.11.18"
-
 [dependencies.h2]
 version = ">=0.4.16, <0.5.0"
-
-[dependencies.openssl]
-version = ">=0.10.80"
 
 [dependencies.cmov]
 version = ">=0.5.4"
@@ -162,6 +139,7 @@ blake3 = "1"
 
 [dev-dependencies]
 serial_test = "3"
+openssl = { version = ">=0.10.80" }
 tokio = { version = "1", features = ["macros", "rt", "time", "test-util"] }
 serde_json = "1"
 ctor = "0.2"

@@ -1,6 +1,6 @@
-//! `HttpResponse` / `HttpResponseBuilder` — même surface qu'actix pour
-//! ce que ProxyAuth en utilise, posée directement sur les types `http` 1.x
-//! qu'hyper consomme (plus de conversion `http` 0.2 ↔ 1.x).
+//! `HttpResponse` / `HttpResponseBuilder` — same surface as actix for
+//! what ProxyAuth uses, built directly on the `http` 1.x types
+//! that hyper consumes (no more `http` 0.2 ↔ 1.x conversion).
 
 use super::body::{Body, BoxError};
 use super::error::Error;
@@ -12,7 +12,7 @@ use http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use http::{StatusCode, Version};
 use serde::Serialize;
 
-// ─── Conversions vers les en-têtes ───────────────────────────────────
+// ─── Header conversions ───────────────────────────────────────────
 
 pub trait TryIntoHeaderName {
     fn try_into_header_name(self) -> Option<HeaderName>;
@@ -109,7 +109,7 @@ macro_rules! int_header_value {
 }
 int_header_value!(u16, i16, u32, i32, u64, i64, usize, isize);
 
-/// Paire (nom, valeur) acceptée par `insert_header` / `append_header`.
+/// (name, value) pair accepted by `insert_header` / `append_header`.
 pub trait TryIntoHeaderPair {
     fn try_into_pair(self) -> Option<(HeaderName, HeaderValue)>;
 }
@@ -126,7 +126,7 @@ impl TryIntoHeaderPair for ContentType {
     }
 }
 
-/// Équivalent de `actix_web::http::header::ContentType`.
+/// Equivalent of `actix_web::http::header::ContentType`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContentType(pub mime::Mime);
 
@@ -188,7 +188,7 @@ macro_rules! status_constructors {
 }
 
 impl HttpResponse {
-    /// Réponse au statut donné, corps vide.
+    /// Response with the given status, empty body.
     pub fn new(status: StatusCode) -> Self {
         HttpResponse {
             status,
@@ -277,7 +277,7 @@ impl HttpResponse {
         self.body
     }
 
-    /// Retire le corps (remplacé par un corps vide).
+    /// Removes the body (replaced by an empty body).
     pub fn take_body(&mut self) -> Body {
         std::mem::take(&mut self.body)
     }
@@ -287,12 +287,12 @@ impl HttpResponse {
         self
     }
 
-    /// Conservé pour compatibilité : il n'y a qu'un type de corps ici.
+    /// Kept for compatibility: there is only one body type here.
     pub fn map_into_boxed_body(self) -> Self {
         self
     }
 
-    /// Ajoute un `Set-Cookie`.
+    /// Adds a `Set-Cookie`.
     pub fn add_cookie(
         &mut self,
         cookie: &Cookie<'_>,
@@ -302,7 +302,7 @@ impl HttpResponse {
         Ok(())
     }
 
-    /// Les cookies posés par cette réponse.
+    /// The cookies set by this response.
     pub fn cookies(&self) -> impl Iterator<Item = Cookie<'static>> + '_ {
         self.headers
             .get_all(header::SET_COOKIE)
@@ -311,7 +311,7 @@ impl HttpResponse {
             .filter_map(|s| Cookie::parse_encoded(s.to_string()).ok())
     }
 
-    /// Conversion vers le type consommé par hyper.
+    /// Conversion to the type consumed by hyper.
     pub fn into_hyper(self) -> hyper::Response<Body> {
         let mut res = hyper::Response::new(self.body);
         *res.status_mut() = self.status;
@@ -322,7 +322,7 @@ impl HttpResponse {
         res
     }
 
-    /// Conversion depuis une réponse hyper quelconque (corps relayé en flux).
+    /// Conversion from any hyper response (body relayed as a stream).
     pub fn from_hyper<B>(res: hyper::Response<B>) -> Self
     where
         B: http_body::Body<Data = Bytes> + 'static,
@@ -373,8 +373,8 @@ impl HttpResponseBuilder {
         self
     }
 
-    /// Remplace l'en-tête. Une paire invalide est ignorée (et journalisée),
-    /// là où actix transformait la réponse entière en 500.
+    /// Replaces the header. An invalid pair is ignored (and logged),
+    /// where actix turned the whole response into a 500.
     pub fn insert_header(&mut self, pair: impl TryIntoHeaderPair) -> &mut Self {
         match pair.try_into_pair() {
             Some((k, v)) => {
@@ -409,8 +409,8 @@ impl HttpResponseBuilder {
         self
     }
 
-    /// Sans effet ici (hyper gère la persistance de connexion) ; gardé
-    /// pour compatibilité de source.
+    /// No-op here (hyper manages connection persistence); kept for
+    /// source compatibility.
     pub fn keep_alive(&mut self) -> &mut Self {
         self
     }

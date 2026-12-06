@@ -41,7 +41,7 @@ use crate::revoke::load::{GenerationStep, advance_generation, publish_generation
 use crate::token::security::{
     TokenData, TokenKind, issue_session_token, now_secs, validate_refresh_token,
 };
-use chrono::{TimeZone, Utc};
+use jiff::Timestamp;
 use serde::Deserialize;
 use tracing::{error, info, warn};
 
@@ -155,11 +155,11 @@ pub fn issue_pair(
 /// has: `2026-09-17 10:00:00 +02:00`.
 pub fn format_expiry(config: &AppConfig, unix_secs: u64) -> String {
     let tz = crate::token::auth::resolve_timezone(config);
-    Utc.timestamp_opt(unix_secs.min(i64::MAX as u64) as i64, 0)
-        .single()
+    Timestamp::from_second(unix_secs.min(i64::MAX as u64) as i64)
+        .ok()
         .map(|t| {
-            t.with_timezone(&tz)
-                .format("%Y-%m-%d %H:%M:%S %:z")
+            t.to_zoned_datetime(tz)
+                .strftime("%Y-%m-%d %H:%M:%S %:z")
                 .to_string()
         })
         .unwrap_or_default()

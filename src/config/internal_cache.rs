@@ -1,5 +1,5 @@
-//! `internal_cache` : cache mémoire des fichiers statiques et des pages
-//! d'erreur, et des réponses compressées.
+//! `internal_cache`: in-memory cache for static files and error
+//! pages, and for compressed responses.
 //!
 //! ```json
 //! "internal_cache": {
@@ -14,26 +14,26 @@
 //! }
 //! ```
 //!
-//! Le même bloc peut être posé sur un groupe `vhosts:` ou une route de
-//! `routes.yml` ; chaque champ absent y est hérité de `config.json`.
+//! The same block can be placed on a `vhosts:` group or a route in
+//! `routes.yml`; each absent field there is inherited from `config.json`.
 //!
-//! * **Désactivé par défaut.** `enabled: true` dans config.json l'active
-//!   pour tout le monde ; `enabled` sur un vhost l'active ou le coupe
-//!   pour ce vhost seulement, quel que soit le réglage global.
-//! * `max_memory` (fichiers) et `compressed_max_memory` (réponses
-//!   compressées) posés sur un vhost lui donnent **ses propres** caches,
-//!   avec ces budgets, en plus des caches globaux ; `0` coupe le cache
-//!   compressé du vhost. Absents, le vhost utilise les caches globaux.
-//! * Les filtres (`min_file_size`, `max_file_size`, `extensions`,
-//!   `mime_types`) et `revalidate_ms` se règlent aussi par vhost.
+//! * **Disabled by default.** `enabled: true` in config.json enables it
+//!   for everyone; `enabled` on a vhost enables or disables it
+//!   for that vhost only, regardless of the global setting.
+//! * `max_memory` (files) and `compressed_max_memory` (compressed
+//!   responses) placed on a vhost give it **its own** caches,
+//!   with those budgets, in addition to the global caches; `0` disables the
+//!   vhost's compressed cache. Absent, the vhost uses the global caches.
+//! * The filters (`min_file_size`, `max_file_size`, `extensions`,
+//!   `mime_types`) and `revalidate_ms` are also configurable per vhost.
 //!
-//! Les tailles s'écrivent en octets (`1048576`) ou avec une unité :
-//! `"512KB"`, `"64MB"`, `"1GB"` (puissances de 1024 ; `KiB`/`MiB`/`GiB`
-//! acceptés aussi).
+//! Sizes are written in bytes (`1048576`) or with a unit:
+//! `"512KB"`, `"64MB"`, `"1GB"` (powers of 1024; `KiB`/`MiB`/`GiB`
+//! also accepted).
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// Une taille en octets, lisible depuis un nombre ou une chaîne (`"64MB"`).
+/// A size in bytes, readable from a number or a string (`"64MB"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ByteSize(pub u64);
 
@@ -88,51 +88,49 @@ pub const DEFAULT_MAX_FILE_SIZE: u64 = 1024 * 1024;
 pub const DEFAULT_COMPRESSED_MAX_MEMORY: u64 = 32 * 1024 * 1024;
 pub const DEFAULT_REVALIDATE_MS: u64 = 1000;
 
-/// Bloc `internal_cache` (config.json, groupe `vhosts:` ou route).
-/// Tous les champs sont optionnels : absents, ils sont hérités (route →
-/// config.json → défaut).
+/// `internal_cache` block (config.json, `vhosts:` group or route).
+/// All fields are optional: absent, they are inherited (route →
+/// config.json → default).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InternalCacheConfig {
-    /// Défaut : `false` (cache désactivé). Un vhost peut l'activer ou le
-    /// désactiver indépendamment de config.json.
+    /// Default: `false` (cache disabled). A vhost can enable or
+    /// disable it independently of config.json.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
 
-    /// Mémoire des fichiers en cache. Dans config.json : le cache global.
-    /// Sur un vhost : un cache propre au vhost, avec ce budget (partagé
-    /// par ses routes), en plus du global. Défaut : 64 Mo.
+    /// Memory for cached files. In config.json: the global cache.
+    /// On a vhost: a vhost-specific cache, with this budget (shared
+    /// by its routes), in addition to the global one. Default: 64 MiB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_memory: Option<ByteSize>,
 
-    /// Fichiers plus petits : jamais mis en cache. Défaut : 0.
+    /// Smaller files: never cached. Default: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_file_size: Option<ByteSize>,
 
-    /// Fichiers plus grands : jamais mis en cache, envoyés en flux
-    /// depuis le disque (quelques dizaines de Ko de mémoire par
-    /// téléchargement, quelle que soit leur taille). Défaut : 1 Mo.
+    /// Larger files: never cached, streamed from disk (a few tens of Ko
+    // of memory per download, whatever their size). Default: 1 MiB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_file_size: Option<ByteSize>,
 
-    /// Extensions à mettre en cache (`"css"`, `".js"`…). Absent ou vide :
-    /// toutes.
+    /// Extensions to cache (`"css"`, `".js"`…). Absent or empty: all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extensions: Option<Vec<String>>,
 
-    /// Types MIME à mettre en cache (`"text/*"`, `"image/png"`…), tels
-    /// qu'envoyés dans `Content-Type`. Absent ou vide : tous.
+    /// MIME types to cache (`"text/*"`, `"image/png"`…), as sent in
+    /// `Content-Type`. Absent or empty: all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mime_types: Option<Vec<String>>,
 
-    /// Délai maximal avant qu'une modification sur disque soit vue.
-    /// Défaut : 1000 ms.
+    /// Maximum delay before a change on disk is seen.
+    /// Default: 1000 ms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revalidate_ms: Option<u64>,
 
-    /// Mémoire des réponses compressées gardées. Dans config.json : le
-    /// cache global. Sur un vhost : un cache propre à ce vhost (partagé
-    /// par ses routes). `0` désactive. Défaut : 32 Mo (global).
+    /// Memory for kept compressed responses. In config.json: the global
+    /// cache. On a vhost: a cache specific to that vhost (shared by its
+    /// routes). `0` disables. Default: 32 MiB (global).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compressed_max_memory: Option<ByteSize>,
 }
@@ -149,8 +147,8 @@ impl InternalCacheConfig {
     }
 }
 
-/// Réglages effectifs pour une route : la route d'abord, puis
-/// config.json, puis les défauts. Rien n'est copié.
+/// Effective settings for a route: the route first, then config.json,
+/// then the defaults. Nothing is copied.
 #[derive(Debug, Clone, Copy)]
 pub struct CachePolicy<'a> {
     global: &'a InternalCacheConfig,
@@ -174,8 +172,8 @@ impl<'a> CachePolicy<'a> {
         self.route.and_then(from).or_else(|| from(self.global))
     }
 
-    /// Désactivé par défaut : il faut `enabled: true` dans config.json
-    /// ou sur le vhost.
+    /// Disabled by default: `enabled: true` is required in config.json
+    /// or on the vhost.
     pub fn enabled(&self) -> bool {
         self.pick(|c| c.enabled).unwrap_or(false)
     }
@@ -197,8 +195,7 @@ impl<'a> CachePolicy<'a> {
         )
     }
 
-    /// Ce fichier (taille, extension, type MIME) doit-il être gardé en
-    /// mémoire ?
+    /// Should this file (size, extension, MIME type) be kept in memory?
     pub fn accepts(&self, path: &std::path::Path, len: u64, mime: &str) -> bool {
         if !self.enabled() || len < self.min_file_size() || len > self.max_file_size() {
             return false;
@@ -227,8 +224,8 @@ impl<'a> CachePolicy<'a> {
     }
 }
 
-/// `"text/*"`, `"image/png"`, `"*/*"` contre un `Content-Type`
-/// (paramètres comme `; charset=utf-8` ignorés).
+/// `"text/*"`, `"image/png"`, `"*/*"` against a `Content-Type`
+/// (parameters like `; charset=utf-8` ignored).
 pub fn mime_matches(pattern: &str, content_type: &str) -> bool {
     let ct = content_type
         .split(';')
@@ -284,7 +281,7 @@ mod tests {
             !p.accepts(Path::new("/a/photo.png"), 10, "image/png"),
             "extension inherited from global"
         );
-        // Global activé, vhost désactivé : le vhost gagne.
+        // Global enabled, vhost disabled: the vhost wins.
         let global_on: InternalCacheConfig =
             serde_json::from_str(r#"{"enabled": true, "extensions": ["css"]}"#).unwrap();
         assert!(CachePolicy::new(&global_on, None).accepts(Path::new("/a.css"), 10, "text/css"));

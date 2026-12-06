@@ -7,10 +7,10 @@ use proxyauth::hyper_web::cookie::Cookie;
 use proxyauth::hyper_web::http::StatusCode;
 use proxyauth::network::stats::{RequestStats, spawn_stats_ticker};
 use proxyauth::token::security::issue_token;
+use proxyauth::totp::Algorithm;
+use proxyauth::totp::TOTP;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
-use totp_rs::Algorithm;
-use totp_rs::TOTP;
 
 #[cfg(test)]
 mod tests {
@@ -395,11 +395,10 @@ mod tests {
         let cfg = Arc::new(cfg);
 
         let ts = 1_700_000_000i64;
-        let dt = proxyauth::token::auth::get_expiry_with_timezone(cfg.clone(), Some(ts));
-        assert_eq!(dt.timezone().name(), "Europe/Paris");
-
+        let _dt = proxyauth::token::auth::get_expiry_with_timezone(cfg.clone(), Some(ts));
+        // Timestamp is a UTC instant; the formatted string carries the tz offset
         let fmt = proxyauth::token::auth::get_expiry_with_timezone_format(cfg, Some(ts));
-        assert!(fmt.contains(':'));
+        assert!(fmt.contains('+'), "expected a tz offset in: {fmt}");
         assert!(fmt.len() >= 10);
     }
 
@@ -545,10 +544,9 @@ mod tests {
         token_id: &str,
         seconds_from_now: i64,
     ) -> String {
-        use chrono::Utc;
         let user = &data.config.users[index_user];
-        let expiry_ts = (Utc::now() + chrono::Duration::seconds(seconds_from_now))
-            .timestamp()
+        let expiry_ts = (jiff::Timestamp::now() + jiff::SignedDuration::new(seconds_from_now, 0))
+            .as_second()
             .to_string();
 
         // One call now: the digest, the obfuscation pass and the sealing
@@ -582,7 +580,7 @@ mod tests {
         let tok = make_csrf_token(&data.config.secret);
         let form = format!(
             "username=alice&password=passw0rd&csrf_token={}",
-            urlencoding::encode(&tok)
+            proxyauth::encoders::urlencoding::encode_url(&tok)
         );
 
         let req = test::TestRequest::default()
@@ -713,9 +711,11 @@ mod tests {
 
     #[tokio::test]
     async fn auth_totp_success_sets_cookie_and_redirects() {
-        use base32::Alphabet;
+        use proxyauth::encoders::base32 as base32_internal;
         let raw_secret: [u8; 20] = *b"0123456789ABCDEFGHIJ";
-        let b32 = base32::encode(Alphabet::Rfc4648 { padding: false }, &raw_secret);
+        let b32 = base32_internal::encode_base32(&raw_secret)
+            .trim_end_matches("=")
+            .to_string();
 
         let user = User {
             username: "carol".into(),
@@ -736,13 +736,13 @@ mod tests {
         cfg.login_redirect_url = Some("/after-otp".into());
         let data = mk_state(vec![], cfg);
 
-        let secret_bytes = base32::decode(Alphabet::Rfc4648 { padding: false }, &b32).unwrap();
+        let secret_bytes = base32_internal::decode_base32(&b32);
         let totp = TOTP::new(Algorithm::SHA512, 6, 0, 30, secret_bytes).unwrap();
-        let now = SystemTime::now()
+        let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let code = totp.generate(now);
+        let code = totp.generate_from_seconds(now_secs);
 
         let tok = make_csrf_token(&data.config.secret);
 

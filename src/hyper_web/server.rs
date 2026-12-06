@@ -1,21 +1,19 @@
-//! Serveur HTTP/1.1 + HTTP/2 (clair ou TLS) basé sur hyper.
+//! HTTP/1.1 + HTTP/2 server (plain or TLS) based on hyper.
 //!
-//! Même modèle d'exécution qu'actix-web, pour que le code métier (et ses
-//! hypothèses) restent valables :
-//! * `workers(n)` threads, chacun avec son propre runtime tokio
-//!   mono-thread + `LocalSet` ; les futures des handlers n'ont donc pas
-//!   besoin d'être `Send` ;
-//! * l'application est construite une fois par worker via la closure
-//!   passée à [`HttpServer::new`] ;
-//! * chaque worker a son propre socket d'écoute par adresse
-//!   (`SO_REUSEPORT`) et le noyau répartit les connexions entre eux ; si
-//!   ce n'est pas possible, un thread d'acceptation unique distribue
-//!   chaque connexion au worker qui en a le moins en cours ;
-//! * SIGINT/SIGTERM déclenchent un arrêt rapide : plus d'`accept`, les
-//!   requêtes en cours ont au plus `shutdown_timeout` pour finir (2 s par
-//!   défaut, réglable dans config.json), puis les connexions restantes
-//!   (téléchargements, WebSocket…) sont coupées. Un second signal fait
-//!   sortir immédiatement.
+//! Same execution model as actix-web, so that business code (and its
+//! assumptions) remains valid:
+//! * `workers(n)` threads, each with its own single-threaded tokio runtime
+//!   + `LocalSet`; handler futures therefore do not need to be `Send`;
+//! * the application is built once per worker via the closure
+//!   passed to [`HttpServer::new`];
+//! * each worker has its own listening socket per address
+//!   (`SO_REUSEPORT`) and the kernel distributes connections among them; if
+//!   that is not possible, a single accept thread dispatches
+//!   each connection to the worker with the fewest in-flight;
+//! * SIGINT/SIGTERM trigger a fast shutdown: no more `accept`, in-flight
+//!   requests have at most `shutdown_timeout` to finish (2s by
+//!   default, configurable in config.json), then the remaining connections
+//!   (downloads, WebSocket…) are cut. A second signal exits immediately.
 
 use super::app::{App, AppService, ServiceRequest};
 use super::body::Body;
@@ -25,7 +23,6 @@ use http::{Request, Response, Uri, Version};
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
-use once_cell::sync::Lazy;
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
@@ -33,44 +30,53 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, error, info, warn};
 
-/// Futur d'upgrade côté client (WebSocket), posé dans les extensions de
-/// la `HttpRequest` quand la requête demande un `Upgrade` sur une
-/// connexion HTTP/1.1. Un handler le retire pour ouvrir un tunnel après
-/// avoir répondu `101 Switching Protocols`.
+/// Client-side upgrade future (WebSocket), placed in the extensions of
+/// the `HttpRequest` when the request asks for an `Upgrade` on an
+/// HTTP/1.1 connection. A handler removes it to open a tunnel after
+/// answering `101 Switching Protocols`.
 pub struct ClientUpgrade(pub hyper::upgrade::OnUpgrade);
 
-/// Valeur de `:protocol` d'un CONNECT étendu HTTP/2 (RFC 8441), par
-/// exemple `websocket`, posée dans les extensions de la `HttpRequest`.
+/// `:protocol` value of an extended CONNECT HTTP/2 (RFC 8441), for
+/// example `websocket`, placed in the extensions of the `HttpRequest`.
 pub struct ConnectProtocol(pub String);
 
-/// Délai d'arrêt par défaut : de quoi finir une requête courte, sans
-/// faire attendre un redémarrage derrière un téléchargement ou une
-/// WebSocket (actix attendait 30 s).
+/// Default shutdown delay: enough to finish a short request, without
+/// making a restart wait behind a download or a
+/// WebSocket (actix waited 30s).
 pub const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Délai maximal d'une poignée de main TLS, compté depuis la remise de
-/// la connexion au worker. actix utilisait 3 s ; lors d'un afflux de
-/// milliers de nouvelles connexions, les poignées de main (signature
-/// RSA/ECDSA, coûteuse en CPU) font la queue et dépassaient ce délai :
-/// le serveur coupait des connexions saines (« tls handshake eof » côté
-/// client). 10 s laisse le temps d'absorber le pic, tout en coupant
-/// les connexions qui ne parlent jamais.
+/// Maximum TLS handshake delay, counted from handing over the
+/// connection to the worker. actix used 3s; during a flood of
+/// thousands of new connections, handshakes (RSA/ECDSA signature,
+/// CPU-costly) queue up and exceeded this delay:
+/// the server was cutting healthy connections ("tls handshake eof" on the
+/// client). 10s gives time to absorb the peak, while cutting
+/// connections that never speak.
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
-// ─── Signal d'arrêt global ───────────────────────────────────────────
+// ─── Global shutdown signal ───────────────────────────────────────────
 
-static SHUTDOWN: Lazy<watch::Sender<bool>> = Lazy::new(|| watch::channel(false).0);
+/// Raised when SIGINT or SIGTERM is received (signal handler). All
+/// servers in the process then stop their acceptors and drain
+/// their in-flight connections.
+static SIGNAL_RECEIVED: AtomicBool = AtomicBool::new(false);
 static SIGNALS: std::sync::Once = std::sync::Once::new();
 
-/// Déclenche l'arrêt gracieux de tous les serveurs du processus.
-pub fn trigger_shutdown() {
-    let _ = SHUTDOWN.send(true);
+/// Waits for the shutdown signal to be raised on the server
+/// instance, or for a SIGINT/SIGTERM signal to be received.
+async fn wait_shutdown(shutdown: &AtomicBool) {
+    loop {
+        if shutdown.load(Ordering::Acquire) || SIGNAL_RECEIVED.load(Ordering::SeqCst) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 fn install_signal_handlers() {
@@ -96,9 +102,9 @@ fn install_signal_handlers() {
                 let _ = tokio::signal::ctrl_c().await;
                 info!("Ctrl-C received, starting graceful shutdown");
             }
-            trigger_shutdown();
+            SIGNAL_RECEIVED.store(true, Ordering::SeqCst);
 
-            // Second signal pendant l'arrêt : on n'attend plus rien.
+            // Second signal during shutdown: we wait for nothing more.
             #[cfg(unix)]
             {
                 use tokio::signal::unix::{SignalKind, signal};
@@ -130,7 +136,7 @@ fn install_signal_handlers() {
     });
 }
 
-// ─── Exécuteur local pour HTTP/2 ─────────────────────────────────────
+// ─── Local executor for HTTP/2 ─────────────────────────────────────
 
 #[derive(Clone, Copy, Debug)]
 struct LocalExec;
@@ -146,18 +152,18 @@ where
 
 // ─── HttpServer ──────────────────────────────────────────────────────
 
-/// Protocole accepté sur une connexion.
+/// Protocol accepted on a connection.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ConnProtocol {
-    /// HTTP/1.1 et HTTP/2 (détection de la préface h2 / ALPN).
+    /// HTTP/1.1 and HTTP/2 (h2 preface / ALPN detection).
     #[default]
     Auto,
     Http1,
     Http2,
 }
 
-/// Choix de la configuration TLS d'après le nom SNI du ClientHello —
-/// permet par exemple un ALPN différent par vhost.
+/// Choice of the TLS configuration based on the SNI name of the ClientHello —
+/// allows for example a different ALPN per vhost.
 pub type TlsSelector = Arc<dyn Fn(Option<&str>) -> Arc<rustls::ServerConfig> + Send + Sync>;
 
 #[derive(Clone)]
@@ -172,12 +178,12 @@ struct Listener {
     protocol: ConnProtocol,
 }
 
-/// Les trois variantes de connexion, construites une fois par worker.
+/// The three connection variants, built once per worker.
 ///
-/// HTTP/1.1 seul passe par le builder `http1` de hyper plutôt que par
-/// `auto::Builder::http1_only()` : la variante « avec upgrades » d'auto
-/// (nécessaire aux WebSocket) ignore `http1_only`/`http2_only` et
-/// détecte le protocole elle-même — un port `h1` aurait accepté h2c.
+/// HTTP/1.1 alone goes through hyper's `http1` builder rather than
+/// `auto::Builder::http1_only()`: auto's "with upgrades" variant
+/// (needed for WebSocket) ignores `http1_only`/`http2_only` and
+/// detects the protocol itself — an `h1` port would have accepted h2c.
 struct Builders {
     auto: auto::Builder<LocalExec>,
     h1: hyper::server::conn::http1::Builder,
@@ -226,34 +232,34 @@ where
         self
     }
 
-    /// Délai d'inactivité d'une connexion keep-alive ; `0` désactive le
+    /// Inactivity delay of a keep-alive connection; `0` disables
     /// keep-alive.
     pub fn keep_alive(mut self, d: Duration) -> Self {
         self.opts.keep_alive = d;
         self
     }
 
-    /// File d'attente des sockets d'écoute supplémentaires créés pour
-    /// chaque worker (mode `SO_REUSEPORT`, voir [`HttpServer::run`]).
+    /// Queue of the additional listening sockets created for
+    /// each worker (`SO_REUSEPORT` mode, see [`HttpServer::run`]).
     pub fn backlog(mut self, n: u32) -> Self {
         self.opts.backlog = i32::try_from(n).unwrap_or(i32::MAX);
         self
     }
 
-    /// Connexions simultanées maximales **par worker** (comme actix).
+    /// Maximum simultaneous connections **per worker** (like actix).
     pub fn max_connections(mut self, n: usize) -> Self {
         self.opts.max_connections = n.max(1);
         self
     }
 
-    /// Délai pour recevoir la tête de requête ; `0` désactive.
+    /// Delay to receive the request head; `0` disables.
     pub fn client_request_timeout(mut self, d: Duration) -> Self {
         self.opts.client_request_timeout = d;
         self
     }
 
-    /// Délai laissé aux requêtes en cours à l'arrêt, avant de couper
-    /// les connexions restantes. `Duration::ZERO` : coupure immédiate.
+    /// Delay left to in-flight requests on shutdown, before cutting
+    /// the remaining connections. `Duration::ZERO`: immediate cut.
     pub fn shutdown_timeout(mut self, d: Duration) -> Self {
         self.opts.shutdown_timeout = d;
         self
@@ -271,7 +277,7 @@ where
         self.listen_with(lst, Some(Tls::Fixed(Arc::new(cfg))), ConnProtocol::Auto)
     }
 
-    /// Écouteur en clair limité à un protocole.
+    /// Plain listener limited to a protocol.
     pub fn listen_protocol(
         self,
         lst: std::net::TcpListener,
@@ -280,8 +286,8 @@ where
         self.listen_with(lst, None, protocol)
     }
 
-    /// Écouteur TLS dont la configuration est choisie par nom SNI. Le
-    /// protocole de chaque connexion suit l'ALPN négocié.
+    /// TLS listener whose configuration is chosen by SNI name. The
+    /// protocol of each connection follows the negotiated ALPN.
     pub fn listen_rustls_sni(
         self,
         lst: std::net::TcpListener,
@@ -306,8 +312,8 @@ where
         self.listen(lst)
     }
 
-    /// Démarre l'accepteur et les workers immédiatement ; le [`Server`]
-    /// renvoyé se résout quand tous se sont arrêtés.
+    /// Starts the acceptor and the workers immediately; the [`Server`]
+    /// returned resolves when all of them have stopped.
     pub fn run(self) -> Server {
         install_signal_handlers();
 
@@ -325,14 +331,14 @@ where
 
         let mut done = Vec::with_capacity(n + 1);
 
-        // Mode privilégié : un socket d'écoute par worker sur chaque
-        // adresse (`SO_REUSEPORT`). Le noyau répartit les connexions
-        // entre eux ; aucun passage de connexion d'un thread à l'autre.
-        // C'est l'architecture des serveurs Rust en tête des benchmarks
-        // (TechEmpower : un runtime mono-thread par cœur, chacun son
-        // socket). Repli sur un thread d'acceptation si les sockets
-        // supplémentaires ne peuvent pas être créés (socket d'origine
-        // sans `SO_REUSEPORT`, plateforme sans support…).
+        // Preferred mode: one listening socket per worker on each
+        // address (`SO_REUSEPORT`). The kernel distributes the connections
+        // among them; no passing of a connection from one thread to another.
+        // This is the architecture of the Rust servers at the top of the benchmarks
+        // (TechEmpower: a single-threaded runtime per core, each with its own
+        // socket). Fallback to an accept thread if the
+        // additional sockets cannot be created (original socket
+        // without `SO_REUSEPORT`, platform without support…).
         let originals: Vec<std::net::TcpListener> =
             self.listeners.into_iter().map(|l| l.lst).collect();
         let (per_worker, originals) = match reuseport_siblings(&originals, n, self.opts.backlog) {
@@ -343,6 +349,10 @@ where
             }
         };
 
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server_handle = ServerHandle {
+            shutdown: shutdown.clone(),
+        };
         if let Some(mut siblings) = per_worker {
             // Worker 0 reprend les sockets d'origine.
             let mut sets: Vec<Vec<std::net::TcpListener>> = Vec::with_capacity(n);
@@ -353,15 +363,29 @@ where
                 let opts = self.opts.clone();
                 let cfg = listener_cfg.clone();
                 let load = load.clone();
+                let shutdown_for_worker = shutdown.clone();
                 let (tx, rx) = oneshot::channel::<io::Result<()>>();
                 let spawned = std::thread::Builder::new()
                     .name(format!("proxyauth-worker-{idx}"))
                     .spawn(move || {
-                        let res = run_worker(idx, factory, Source::Listeners(set), cfg, load, opts);
+                        let res = run_worker(
+                            idx,
+                            factory,
+                            Source::Listeners(set),
+                            cfg,
+                            load,
+                            opts,
+                            shutdown_for_worker,
+                        );
                         let _ = tx.send(res);
                     });
                 if let Err(e) = spawned {
-                    return Server::failed(e);
+                    return Server::failed(
+                        e,
+                        ServerHandle {
+                            shutdown: shutdown.clone(),
+                        },
+                    );
                 }
                 done.push(rx);
             }
@@ -374,16 +398,29 @@ where
                 let opts = self.opts.clone();
                 let cfg = listener_cfg.clone();
                 let load = load.clone();
+                let shutdown_for_worker = shutdown.clone();
                 let (tx, rx) = oneshot::channel::<io::Result<()>>();
                 let spawned = std::thread::Builder::new()
                     .name(format!("proxyauth-worker-{idx}"))
                     .spawn(move || {
-                        let res =
-                            run_worker(idx, factory, Source::Channel(conn_rx), cfg, load, opts);
+                        let res = run_worker(
+                            idx,
+                            factory,
+                            Source::Channel(conn_rx),
+                            cfg,
+                            load,
+                            opts,
+                            shutdown_for_worker,
+                        );
                         let _ = tx.send(res);
                     });
                 if let Err(e) = spawned {
-                    return Server::failed(e);
+                    return Server::failed(
+                        e,
+                        ServerHandle {
+                            shutdown: shutdown.clone(),
+                        },
+                    );
                 }
                 done.push(rx);
             }
@@ -391,15 +428,21 @@ where
             // Un seul thread d'acceptation, qui confie chaque connexion au
             // worker qui en a le moins en cours.
             let max = self.opts.max_connections;
+            let shutdown_for_acceptor = shutdown.clone();
             let (tx, rx) = oneshot::channel::<io::Result<()>>();
             let spawned = std::thread::Builder::new()
                 .name("proxyauth-accept".to_string())
                 .spawn(move || {
-                    let res = run_acceptor(originals, senders, load, max);
+                    let res = run_acceptor(originals, senders, load, max, shutdown_for_acceptor);
                     let _ = tx.send(res);
                 });
             if let Err(e) = spawned {
-                return Server::failed(e);
+                return Server::failed(
+                    e,
+                    ServerHandle {
+                        shutdown: shutdown.clone(),
+                    },
+                );
             }
             done.push(rx);
         }
@@ -423,20 +466,66 @@ where
                     None => Ok(()),
                 }
             }),
+            handle: server_handle,
         }
     }
 }
 
-/// Serveur en cours d'exécution.
+/// Handle to trigger the graceful shutdown of a server instance.
+///
+/// Cloneable (cost of an `Arc`), can be shared with the threads that
+/// wait for the server to finish.
+#[derive(Clone)]
+pub struct ServerHandle {
+    shutdown: Arc<AtomicBool>,
+}
+
+impl ServerHandle {
+    /// Triggers the graceful shutdown of this server instance.
+    ///
+    /// The acceptors stop accepting, and each in-flight connection has
+    /// at most `shutdown_timeout` to finish its request before being cut.
+    /// Idempotent: called several times, it has an effect only once.
+    pub fn shutdown(&self) {
+        self.shutdown.store(true, Ordering::Release);
+    }
+}
+
+/// Server currently running.
 pub struct Server {
     fut: Pin<Box<dyn Future<Output = io::Result<()>> + Send>>,
+    handle: ServerHandle,
 }
 
 impl Server {
-    fn failed(e: io::Error) -> Self {
+    fn failed(e: io::Error, handle: ServerHandle) -> Self {
         Server {
             fut: Box::pin(async move { Err(e) }),
+            handle,
         }
+    }
+
+    /// Returns the shutdown handle of this server instance.
+    ///
+    /// To be used by tests and by the supervision code: calls
+    /// `ServerHandle::shutdown()` to stop the server cleanly, then
+    /// waits for the `Server` future to resolve.
+    pub fn handle(&self) -> &ServerHandle {
+        &self.handle
+    }
+}
+
+impl Server {
+    /// Consume le serveur et renvoie son handle.
+    ///
+    /// Pratique dans les tests : `let (server_handle, server) = Server::into_parts(server);`
+    pub fn into_parts(
+        self,
+    ) -> (
+        ServerHandle,
+        Pin<Box<dyn Future<Output = io::Result<()>> + Send>>,
+    ) {
+        (self.handle.clone(), self.fut)
     }
 }
 
@@ -447,15 +536,15 @@ impl Future for Server {
     }
 }
 
-// ─── Sockets SO_REUSEPORT par worker ─────────────────────────────────
+// ─── Per-worker SO_REUSEPORT sockets ─────────────────────────────────
 
-/// Pour chaque socket d'origine, crée `workers - 1` sockets frères
-/// liés à la même adresse avec `SO_REUSEPORT`. Résultat indexé par
-/// worker (1..workers), chacun avec un socket par adresse, dans l'ordre
-/// des sockets d'origine.
+/// For each original socket, creates `workers - 1` sibling sockets
+/// bound to the same address with `SO_REUSEPORT`. Result indexed by
+/// worker (1..workers), each with one socket per address, in the order
+/// of the original sockets.
 ///
-/// Doit être appelé avant l'abandon des droits root : lier un port
-/// < 1024 l'exige.
+/// Must be called before dropping root privileges: binding a port
+/// < 1024 requires it.
 fn reuseport_siblings(
     originals: &[std::net::TcpListener],
     workers: usize,
@@ -489,7 +578,7 @@ fn reuseport_siblings(
             }
             s.set_reuse_address(true)?;
             s.set_reuse_port(true)?;
-            // Hérité par les connexions acceptées sous Linux.
+            // Inherited by the accepted connections on Linux.
             s.set_nodelay(true)?;
             s.set_nonblocking(true)?;
             s.bind(&addr.into())?;
@@ -500,17 +589,17 @@ fn reuseport_siblings(
     Ok(per_worker)
 }
 
-/// D'où un worker reçoit ses connexions.
+/// Where a worker receives its connections from.
 enum Source {
-    /// Ses propres sockets d'écoute (mode `SO_REUSEPORT`).
+    /// Its own listener sockets (`SO_REUSEPORT` mode).
     Listeners(Vec<std::net::TcpListener>),
-    /// Le canal du thread d'acceptation (mode de repli).
+    /// The acceptor thread's channel (fallback mode).
     Channel(mpsc::UnboundedReceiver<Conn>),
 }
 
-// ─── Accepteur ───────────────────────────────────────────────────────
+// ─── Acceptor ────────────────────────────────────────────────────────
 
-/// Connexion acceptée, en route vers un worker.
+/// An accepted connection, being routed to a worker.
 struct Conn {
     stream: std::net::TcpStream,
     peer: SocketAddr,
@@ -524,9 +613,9 @@ struct ListenerCfg {
     protocol: ConnProtocol,
 }
 
-/// Choisit le worker le moins chargé ; à charge égale, tourne en
-/// rond pour ne pas toujours favoriser le premier. `None` si tous ont
-/// atteint `max`.
+/// Picks the least-loaded worker; on equal load, round-robins so the
+/// first worker is not always favored. `None` if all workers have
+/// reached `max`.
 fn pick_worker(load: &[AtomicUsize], start: usize, max: usize) -> Option<usize> {
     let n = load.len();
     let mut best: Option<(usize, usize)> = None;
@@ -548,6 +637,7 @@ fn run_acceptor(
     senders: Vec<mpsc::UnboundedSender<Conn>>,
     load: Arc<[AtomicUsize]>,
     max: usize,
+    shutdown: Arc<AtomicBool>,
 ) -> io::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -576,9 +666,10 @@ fn run_acceptor(
                     let (stream, peer) = match lst.accept().await {
                         Ok(v) => v,
                         Err(e) => {
-                            // EMFILE/ENFILE (plus de descripteurs) : on
-                            // patiente plutôt que de boucler, et on le dit
-                            // — sinon le serveur semble juste « ramer ».
+                            // EMFILE/ENFILE (no more file descriptors):
+                            // wait a bit instead of busy-looping, and
+                            // report it — otherwise the server just looks
+                            // like it is « spinning ».
                             report_accept_error(&e);
                             tokio::time::sleep(Duration::from_millis(50)).await;
                             continue;
@@ -599,6 +690,7 @@ fn run_acceptor(
                         local_addr,
                         listener: idx,
                     };
+
                     if senders[worker].send(conn).is_err() {
                         load[worker].fetch_sub(1, Ordering::Relaxed);
                     }
@@ -606,12 +698,12 @@ fn run_acceptor(
             }));
         }
 
-        wait_shutdown(&mut SHUTDOWN.subscribe()).await;
+        wait_shutdown(&shutdown).await;
         for t in &tasks {
             t.abort();
         }
-        // Les `senders` sont libérés avec les tâches : chaque worker voit
-        // son canal se fermer et passe en drainage.
+        // The `senders` are dropped with the tasks: each worker sees its
+        // channel close and switches to draining mode.
         Ok(())
     })
 }
@@ -636,7 +728,7 @@ fn report_accept_error(e: &io::Error) {
 
 // ─── Worker ──────────────────────────────────────────────────────────
 
-/// Décrémente la charge du worker quand la connexion se termine.
+/// Decrements the worker's load counter when the connection ends.
 struct LoadGuard {
     load: Arc<[AtomicUsize]>,
     idx: usize,
@@ -655,6 +747,7 @@ fn run_worker<F>(
     listeners: Arc<Vec<ListenerCfg>>,
     load: Arc<[AtomicUsize]>,
     opts: ServerOptions,
+    shutdown: Arc<AtomicBool>,
 ) -> io::Result<()>
 where
     F: Fn() -> App,
@@ -664,6 +757,9 @@ where
         .build()?;
     let local = tokio::task::LocalSet::new();
 
+    // If the flag is already raised (shutdown triggered between `run()`
+    // and this worker's startup), `wait_shutdown` returns immediately:
+    // the worker starts in direct-drain mode.
     local.block_on(&rt, async move {
         let app = factory().into_service();
         let builders = Rc::new(Builders {
@@ -671,11 +767,10 @@ where
             h1: make_h1_builder(&opts),
             h2: make_builder(&opts).http2_only(),
         });
-        let mut shutdown = SHUTDOWN.subscribe();
-
         match source {
             Source::Listeners(own) => {
                 let max = opts.max_connections;
+                let shutdown_for_tasks = shutdown.clone();
                 let mut tasks = Vec::with_capacity(own.len());
                 for (li, std_lst) in own.into_iter().enumerate() {
                     let lst = tokio::net::TcpListener::from_std(std_lst)?;
@@ -683,11 +778,12 @@ where
                     let app = app.clone();
                     let builders = builders.clone();
                     let load = load.clone();
+                    let shutdown_task = shutdown_for_tasks.clone();
                     tasks.push(tokio::task::spawn_local(async move {
                         let local_addr = lst.local_addr().ok();
                         loop {
-                            // Plein : on cesse d'accepter, le noyau garde les
-                            // connexions dans la file de ce socket.
+                            // Full: stop accepting, the kernel keeps the
+                            // connections queued in this socket's backlog.
                             while load[idx].load(Ordering::Relaxed) >= max {
                                 tokio::time::sleep(Duration::from_millis(5)).await;
                             }
@@ -712,12 +808,13 @@ where
                                 cfg.clone(),
                                 app.clone(),
                                 builders.clone(),
+                                shutdown_task.clone(),
                                 guard,
                             ));
                         }
                     }));
                 }
-                wait_shutdown(&mut shutdown).await;
+                wait_shutdown(&shutdown).await;
                 for t in &tasks {
                     t.abort();
                 }
@@ -728,7 +825,7 @@ where
                         Some(c) => c,
                         None => break,
                     },
-                    _ = wait_shutdown(&mut shutdown) => break,
+                    _ = wait_shutdown(&shutdown) => break,
                 };
                 let guard = LoadGuard {
                     load: load.clone(),
@@ -742,6 +839,7 @@ where
                     }
                 };
                 let cfg = listeners[conn.listener].clone();
+
                 tokio::task::spawn_local(handle_connection(
                     stream,
                     conn.peer,
@@ -749,14 +847,15 @@ where
                     cfg,
                     app.clone(),
                     builders.clone(),
+                    shutdown.clone(),
                     guard,
                 ));
             },
         }
 
-        // Arrêt : chaque connexion a reçu le signal et termine proprement
-        // sa requête en cours (voir `serve`). On attend qu'elles aient
-        // toutes rendu leur place, dans la limite de `shutdown_timeout`.
+        // Shutdown: every connection has received the signal and is
+        // finishing its in-flight request (see `serve`). Wait for them
+        // all to release their slot, bounded by `shutdown_timeout`.
         let deadline = tokio::time::Instant::now() + opts.shutdown_timeout;
         while load[idx].load(Ordering::Relaxed) > 0 {
             if tokio::time::Instant::now() >= deadline {
@@ -772,16 +871,7 @@ where
     })
 }
 
-async fn wait_shutdown(rx: &mut watch::Receiver<bool>) {
-    while !*rx.borrow_and_update() {
-        if rx.changed().await.is_err() {
-            // Émetteur statique : n'arrive jamais, mais ne pas boucler.
-            std::future::pending::<()>().await;
-        }
-    }
-}
-
-/// Délai de lecture des en-têtes (voir `make_builder`).
+/// Header read timeout (see `make_builder`).
 fn head_timeout(opts: &ServerOptions) -> Option<Duration> {
     let t = if opts.keep_alive.is_zero() {
         opts.client_request_timeout
@@ -791,10 +881,10 @@ fn head_timeout(opts: &ServerOptions) -> Option<Duration> {
     (!t.is_zero()).then_some(t)
 }
 
-/// Même réglage HTTP/1.1 que la partie `http1` de [`make_builder`].
+/// Same HTTP/1.1 settings as the `http1` part of [`make_builder`].
 fn make_h1_builder(opts: &ServerOptions) -> hyper::server::conn::http1::Builder {
     let mut h1 = hyper::server::conn::http1::Builder::new();
-    // Pas de `pipeline_flush` : voir `make_builder`.
+    // No `pipeline_flush`: see `make_builder`.
     h1.timer(TokioTimer::new())
         .keep_alive(!opts.keep_alive.is_zero())
         .header_read_timeout(head_timeout(opts));
@@ -805,10 +895,10 @@ fn make_builder(opts: &ServerOptions) -> auto::Builder<LocalExec> {
     let mut b = auto::Builder::new(LocalExec);
     let keep_alive = !opts.keep_alive.is_zero();
 
-    // hyper arme ce minuteur dès que la connexion attend une tête de
-    // requête, y compris entre deux requêtes keep-alive : il couvre donc
-    // à la fois le `client_request_timeout` et le délai d'inactivité
-    // keep-alive d'actix.
+    // hyper arms this timer as soon as the connection is waiting for a
+    // request head, including between two keep-alive requests: it covers
+    // both the `client_request_timeout` and actix's keep-alive idle
+    // timeout.
     let head_timeout = if keep_alive {
         opts.keep_alive.max(opts.client_request_timeout)
     } else {
@@ -816,13 +906,13 @@ fn make_builder(opts: &ServerOptions) -> auto::Builder<LocalExec> {
     };
     {
         let mut h1 = b.http1();
-        // Pas de `pipeline_flush(true)` : dans hyper, il désactive la
-        // limite du tampon d'écriture (`can_buffer()` toujours vrai). Un
-        // corps en flux (gros fichier statique, réponse de backend en
-        // streaming) était alors lu entièrement en mémoire, aussi vite que
-        // le disque ou le backend le fournissaient, en attendant un client
-        // plus lent : des centaines de Mo par téléchargement. Sans lui,
-        // hyper cesse de lire le corps dès que ~400 Ko attendent l'envoi.
+        // No `pipeline_flush(true)`: in hyper it disables the write
+        // buffer limit (`can_buffer()` is always true). A streaming body
+        // (large static file, backend streaming response) was then read
+        // entirely into memory, as fast as the disk or backend provided it,
+        // waiting for a slower client: hundreds of Mo per download. Without
+        // it, hyper stops reading the body as soon as ~400 Ko are queued.
+        // for sending.
         h1.timer(TokioTimer::new()).keep_alive(keep_alive);
         if head_timeout.is_zero() {
             h1.header_read_timeout(None);
@@ -832,17 +922,16 @@ fn make_builder(opts: &ServerOptions) -> auto::Builder<LocalExec> {
     }
     {
         let mut h2 = b.http2();
-        // Fenêtres de contrôle de flux : on garde celles de hyper (1 Mio
-        // par flux et par connexion). `adaptive_window(true)` les
-        // ramènerait à 64 Kio au démarrage (valeur de la RFC) en
-        // attendant d'avoir mesuré le débit × latence : moins bien pour
-        // la plupart des clients.
+        // Flow-control windows: keep hyper's defaults (1 Mio per stream
+        // and per connection). `adaptive_window(true)` would drop them to
+        // 64 Kio at startup (the RFC value) until throughput × latency is
+        // measured: worse for most clients.
         h2.timer(TokioTimer::new())
-            // CONNECT étendu (RFC 8441) : WebSocket sur HTTP/2. Annoncé au
-            // client par SETTINGS_ENABLE_CONNECT_PROTOCOL.
+            // Extended CONNECT (RFC 8441): WebSocket over HTTP/2.
+            // Advertised to the client via SETTINGS_ENABLE_CONNECT_PROTOCOL.
             .enable_connect_protocol()
-            // Protection « rapid reset » (CVE-2023-44487) : borne le
-            // nombre de flux annulés par le client avant d'être servis.
+            // "Rapid reset" protection (CVE-2023-44487): bounds the
+            // number of streams the client can cancel before they are served.
             .max_pending_accept_reset_streams(Some(20));
         if keep_alive {
             h2.keep_alive_interval(opts.keep_alive)
@@ -859,6 +948,7 @@ async fn handle_connection(
     cfg: ListenerCfg,
     app: AppService,
     builders: Rc<Builders>,
+    shutdown: Arc<AtomicBool>,
     _guard: LoadGuard,
 ) {
     let Some(tls) = cfg.tls else {
@@ -870,6 +960,7 @@ async fn handle_connection(
             app,
             &builders,
             cfg.protocol,
+            shutdown,
         )
         .await;
         return;
@@ -901,7 +992,7 @@ async fn handle_connection(
         }
     };
 
-    // Le protocole suit l'ALPN négocié ; sans ALPN, celui de l'écouteur.
+    // The protocol follows the negotiated ALPN; without ALPN, the listener's.
     let negotiated = match tls_stream.get_ref().1.alpn_protocol() {
         Some(b"h2") => ConnProtocol::Http2,
         Some(b"http/1.1") => ConnProtocol::Http1,
@@ -915,6 +1006,7 @@ async fn handle_connection(
         app,
         &builders,
         negotiated,
+        shutdown,
     )
     .await;
 }
@@ -927,6 +1019,7 @@ async fn serve<I>(
     app: AppService,
     builders: &Builders,
     protocol: ConnProtocol,
+    shutdown: Arc<AtomicBool>,
 ) where
     I: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
 {
@@ -935,16 +1028,15 @@ async fn serve<I>(
         async move { Ok::<_, Infallible>(handle(app, req, peer, local_addr, secure).await) }
     });
 
-    // Sert la connexion ; au signal d'arrêt, termine proprement la
-    // requête en cours puis ferme.
+    // Serves the connection; on the shutdown signal, finishes the
+    // in-flight request gracefully then closes.
     macro_rules! drive {
-        ($conn:expr) => {{
+        ($conn:expr, $armed:expr) => {{
             let conn = $conn;
             tokio::pin!(conn);
-            let mut rx = SHUTDOWN.subscribe();
             let res = tokio::select! {
                 r = conn.as_mut() => r.map_err(|e| e.to_string()),
-                _ = wait_shutdown(&mut rx) => {
+                _ = wait_shutdown($armed) => {
                     conn.as_mut().graceful_shutdown();
                     conn.await.map_err(|e| e.to_string())
                 }
@@ -956,15 +1048,21 @@ async fn serve<I>(
     }
 
     match protocol {
-        // Upgrades (WebSocket) acceptés : HTTP/1.1, ou détection auto.
-        ConnProtocol::Http1 => drive!(builders.h1.serve_connection(io, svc).with_upgrades()),
-        ConnProtocol::Auto => drive!(builders.auto.serve_connection_with_upgrades(io, svc)),
+        // Upgrades (WebSocket) accepted: HTTP/1.1, or auto-detection.
+        ConnProtocol::Http1 => drive!(
+            builders.h1.serve_connection(io, svc).with_upgrades(),
+            &shutdown
+        ),
+        ConnProtocol::Auto => drive!(
+            builders.auto.serve_connection_with_upgrades(io, svc),
+            &shutdown
+        ),
         // HTTP/2 seul : pas d'upgrade HTTP/1.1 possible.
-        ConnProtocol::Http2 => drive!(builders.h2.serve_connection(io, svc)),
+        ConnProtocol::Http2 => drive!(builders.h2.serve_connection(io, svc), &shutdown),
     }
 }
 
-/// Une requête hyper → `ServiceRequest` → application → réponse hyper.
+/// A hyper request → `ServiceRequest` → application → hyper response.
 pub(crate) async fn handle(
     app: AppService,
     mut req: Request<Incoming>,
@@ -972,10 +1070,10 @@ pub(crate) async fn handle(
     local_addr: Option<SocketAddr>,
     secure: bool,
 ) -> Response<Body> {
-    // Demande d'upgrade (WebSocket) : on garde de quoi reprendre la
-    // connexion brute si un handler accepte avec un `101`.
-    // HTTP/1.1 : en-tête `Upgrade`. HTTP/2 : CONNECT étendu (RFC 8441),
-    // dont hyper fournit `:protocol` et l'upgrade du flux.
+    // Upgrade request (WebSocket): keep the ability to resume the raw
+    // connection if a handler accepts with a `101`.
+    // HTTP/1.1: `Upgrade` header. HTTP/2: extended CONNECT (RFC 8441),
+    // for which hyper provides `:protocol` and the stream upgrade.
     let connect_protocol = (req.method() == http::Method::CONNECT)
         .then(|| {
             req.extensions()
@@ -989,9 +1087,9 @@ pub(crate) async fn handle(
     let is_head = parts.method == http::Method::HEAD;
     let mut headers = parts.headers;
 
-    // HTTP/2 transporte l'hôte dans `:authority` et l'URI sous forme
-    // absolue. On ramène tout à la forme HTTP/1.1 (Host + chemin
-    // relatif), celle que le code de ProxyAuth a toujours manipulée.
+    // HTTP/2 carries the host in `:authority` and the URI in absolute
+    // form. Normalise everything to HTTP/1.1 form (Host + relative
+    // path), the form ProxyAuth's code has always handled.
     let uri = normalize_uri(parts.uri, parts.version, &mut headers);
 
     let http_req = app.make_request(
@@ -1009,14 +1107,14 @@ pub(crate) async fn handle(
     if let Some(p) = connect_protocol {
         http_req.extensions_mut().insert(ConnectProtocol(p));
     }
-    // Petit corps annoncé (≤ PREREAD_MAX) : lu avant de passer la main à
-    // l'application. Une réponse émise sans avoir lu le corps (un 429 du
-    // rate limit sur un POST /auth, un 401…) oblige hyper à fermer la
-    // connexion ; si le corps arrive après cette fermeture, le noyau répond
-    // par un RST qui peut détruire la réponse avant que le client ne l'ait
-    // lue (SSLEOFError / ECONNRESET côté client). Lire ces quelques octets
-    // d'abord évite la fermeture et garde la connexion réutilisable. Les
-    // gros corps restent en flux, lus par le handler s'il en a besoin.
+    // Small announced body (≤ PREREAD_MAX): read before handing over to
+    // the application. A response sent without reading the body (a 429
+    // from rate limiting on POST /auth, a 401…) forces hyper to close the
+    // connection; if the body arrives after that close, the kernel answers
+    // with a RST that can destroy the response before the client reads it
+    // (SSLEOFError / ECONNRESET on the client side). Reading these few
+    // bytes first avoids the close and keeps the connection reusable. Large
+    // bodies stay streaming, read by the handler if it needs them.
     let small_body = http_req
         .headers()
         .get(header::CONTENT_LENGTH)
@@ -1043,15 +1141,14 @@ pub(crate) async fn handle(
     res.into_hyper()
 }
 
-/// Une réponse à HEAD ne doit porter aucun corps (RFC 9110 § 9.3.2).
+/// A HEAD response must not carry a body (RFC 9110 § 9.3.2).
 ///
-/// En HTTP/1.1 hyper s'en charge seul, mais pas en HTTP/2 : son serveur
-/// h2 ne connaît pas la méthode et enverrait le corps en trames DATA,
-/// ce que le client traite comme une erreur de protocole (curl : code
-/// 92, « stream error in the HTTP/2 framing layer »). actix-web le
-/// retirait automatiquement ; on fait de même ici, pour tous les
-/// protocoles, en conservant (ou en calculant) `Content-Length` pour
-/// que HEAD annonce la même taille que le GET correspondant.
+/// In HTTP/1.1 hyper handles this alone, but not in HTTP/2: its h2 server
+/// does not know the method and would send the body in DATA frames, which
+/// the client treats as a protocol error (curl: code 92, "stream error in
+/// the HTTP/2 framing layer"). actix-web removed it automatically; we do
+/// the same here, for all protocols, while preserving (or computing)
+/// `Content-Length` so that HEAD announces the same size as the matching GET.
 fn strip_body_for_head(res: &mut super::response::HttpResponse) {
     let body = res.take_body();
     let status = res.status().as_u16();
@@ -1062,7 +1159,7 @@ fn strip_body_for_head(res: &mut super::response::HttpResponse) {
                 .insert(header::CONTENT_LENGTH, HeaderValue::from(n));
         }
     }
-    // `body` (éventuellement un flux venant du backend) est abandonné ici.
+    // `body` (possibly a stream from the backend) is dropped here.
 }
 
 fn normalize_uri(uri: Uri, version: Version, headers: &mut http::HeaderMap) -> Uri {
@@ -1085,7 +1182,7 @@ fn normalize_uri(uri: Uri, version: Version, headers: &mut http::HeaderMap) -> U
     }
 }
 
-/// Taille maximale d'un corps de requête lu d'avance (voir `handle`).
+/// Maximum size of a request body read ahead (see `handle`).
 const PREREAD_MAX: u64 = 64 * 1024;
 
 pub(crate) fn incoming_to_body(body: Incoming) -> Body {

@@ -37,7 +37,7 @@ mod tests {
             .and_then(|u| u.tokens.iter().find(|t| t.token_id == "tok"))
             .expect("token non trouvé");
 
-        let diff = (entry.expire_at - entry.delivery_at).num_seconds();
+        let diff = (entry.expire_at - entry.delivery_at).as_secs();
         assert!((55..=65).contains(&diff), "diff={}s attendu ~60s", diff);
     }
 
@@ -135,7 +135,7 @@ mod tests {
         let all = c.get_all_tokens_json();
         let slow = all.iter().find(|u| u.user == "slow").unwrap();
         let tok = slow.tokens.iter().find(|t| t.token_id == "tok").unwrap();
-        let diff = (tok.expire_at - tok.delivery_at).num_seconds();
+        let diff = (tok.expire_at - tok.delivery_at).as_secs();
         assert!(
             (1..=3).contains(&diff),
             "diff={}s attendu proche de 2s",

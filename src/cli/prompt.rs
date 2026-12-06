@@ -229,8 +229,8 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             let config: Arc<AppConfig> = load_config("/etc/proxyauth/config/config.json");
             switch_to_user(config.effective_run_user())?;
             ensure_running_as(config.effective_run_user());
-            // Les bannissements vivent dans la mémoire du serveur : la
-            // commande passe par son socket local (permissions 0600).
+            // Bans live in the server's memory: the command goes
+            // through its local socket (permissions 0600).
             let command = match &action {
                 crate::cli::command::AntibotAction::Unban { ip } => {
                     if ip.trim().parse::<std::net::IpAddr>().is_err() {

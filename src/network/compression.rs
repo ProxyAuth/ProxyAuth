@@ -618,8 +618,8 @@ impl CompressedCaches {
     ) -> Self {
         use std::collections::HashMap;
         let global_budget = global.compressed_max_memory();
-        // internal_cache est désactivé par défaut : il faut `enabled: true`
-        // dans config.json, ou sur le vhost.
+        // internal_cache is disabled by default: `enabled: true`
+        // is required in config.json or on the vhost.
         let global_enabled = global.enabled.unwrap_or(false);
         let mut needs_global = global_enabled;
         let mut shared: HashMap<(Vec<String>, u64), std::sync::Arc<CompressedCache>> =
@@ -802,7 +802,7 @@ vhosts:
         )
         .unwrap();
         let routes = routes.expand_vhost_groups().routes;
-        // Désactivé par défaut : aucun cache.
+        // Disabled by default: no cache.
         let c = CompressedCaches::build(&InternalCacheConfig::default(), &routes);
         assert!(c.pick(None).is_none() && c.pick(Some(0)).is_none());
 

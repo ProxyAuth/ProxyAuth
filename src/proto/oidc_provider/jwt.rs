@@ -310,7 +310,6 @@ pub fn jwks_document() -> serde_json::Value {
 /// Base64url, no padding — the encoding RFC 7517 requires for a JWK's
 /// `n`/`e` fields.
 fn b64url(bytes: &[u8]) -> String {
-    use base64::Engine;
-
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    use crate::encoders::compat::b64_encode;
+    b64_encode(bytes)
 }

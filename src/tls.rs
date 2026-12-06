@@ -92,7 +92,7 @@ fn load_certified_key(cert_path: &Path, key_path: &Path) -> anyhow::Result<Arc<C
     Ok(Arc::new(CertifiedKey::new(chain, sk)))
 }
 
-// rustls 0.23 exige Debug sur les implémenteurs de ResolvesServerCert
+// rustls 0.23 requires Debug on ResolvesServerCert implementors
 #[derive(Debug)]
 struct HotResolver {
     current: ArcSwap<Arc<CertifiedKey>>,
@@ -170,15 +170,15 @@ fn wildcard_covers(pattern: &str, host: &str) -> bool {
         .is_some_and(|label| !label.is_empty() && !label.contains('.'))
 }
 
-/// Reprise de session TLS partagée par tout le processus (toutes les
-/// instances, tous les workers, toutes les variantes d'ALPN).
+/// TLS session resumption shared by the whole process (all instances,
+/// all workers, all ALPN variants).
 ///
-/// Doc rustls : sans cela, chaque nouvelle connexion d'un client déjà
-/// venu refait une poignée de main complète (signature RSA/ECDSA, le
-/// poste le plus coûteux d'une connexion TLS). Avec un cache de sessions
-/// (TLS 1.2) et des tickets (TLS 1.3, sans état côté serveur), elle est
-/// reprise en un aller-retour, sans signature. Les clés de tickets sont
-/// renouvelées automatiquement par rustls.
+/// rustls docs: without this, every new connection from an already-seen
+/// client redoes a full handshake (RSA/ECDSA signature, the most
+/// expensive part of a TLS connection). With a session cache (TLS 1.2)
+/// and tickets (TLS 1.3, stateless server-side), it is resumed in one
+/// round-trip, without a signature. Ticket keys are renewed
+/// automatically by rustls.
 fn shared_resumption() -> (
     Arc<dyn rustls::server::StoresServerSessions>,
     Option<Arc<dyn rustls::server::ProducesTickets>>,
@@ -204,7 +204,7 @@ fn shared_resumption() -> (
 }
 
 fn build_rustls_config_with_resolver(resolver: Arc<dyn ResolvesServerCert>) -> ServerConfig {
-    // rustls 0.23 : with_safe_defaults() supprimé — builder() configure automatiquement
+    // rustls 0.23: with_safe_defaults() removed — builder() configures automatically
     let mut cfg = ServerConfig::builder()
         .with_no_client_auth()
         .with_cert_resolver(resolver);
@@ -475,9 +475,10 @@ where
             by_host,
         });
 
-        // Une configuration rustls par protocole, toutes sur le même
-        // résolveur de certificats : seul l'ALPN annoncé change. Le nom
-        // SNI du ClientHello choisit la bonne (voir network::vhost_listen).
+        // One rustls configuration per protocol, all on the same
+        // certificate resolver: only the advertised ALPN changes. The
+        // SNI name of the ClientHello picks the right one (see
+        // network::vhost_listen).
         let mut by_proto: HashMap<HttpProtocol, Arc<ServerConfig>> = HashMap::new();
         for proto in [HttpProtocol::Auto, HttpProtocol::H1, HttpProtocol::H2] {
             let mut cfg = build_rustls_config_with_resolver(resolver.clone());

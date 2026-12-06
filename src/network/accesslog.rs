@@ -385,37 +385,35 @@ fn fmt_mem(out: &mut String) {
 
 /// Thread-safe, per-vhost file writer.
 ///
-/// PERF — conçu pour plusieurs dizaines de workers qui journalisent
-/// chacun des dizaines de milliers de requêtes par seconde :
+/// PERF — designed for several dozen workers each logging tens of
+/// thousands of requests per second:
 ///
-/// * chaque fichier a un tampon **par thread** (« shard »), avec son
-///   propre descripteur ouvert en `O_APPEND`. Avant, un unique
-///   `Mutex<BufWriter>` par fichier était partagé par tous les workers,
-///   et l'écriture disque (`write(2)`, toutes les ~8 Kio) se faisait en
-///   le tenant : toutes les requêtes du serveur se sérialisaient sur ce
-///   verrou, ce qui plafonnait le débit quel que soit le nombre de
-///   cœurs. Chaque verrou de shard n'est plus disputé que par le
-///   flusher périodique ;
-/// * on écrit des lignes entières (`\n` compris) en un seul appel : un
-///   `write(2)` en `O_APPEND` sur un fichier ordinaire ne s'entrelace
-///   pas avec celui d'un autre descripteur, donc les lignes de deux
-///   threads ne se mélangent jamais (l'ordre entre threads peut, lui,
-///   varier de quelques millisecondes — l'horodatage de chaque ligne
-///   fait foi) ;
-/// * chaque thread garde un cache local nom → fichier : ni `RwLock`
-///   global ni allocation de chemin à chaque requête.
+/// * each file has a **per-thread** buffer ("shard"), with its own file
+///   descriptor opened with `O_APPEND`. Before, a single
+///   `Mutex<BufWriter>` per file was shared by all workers, and the disk
+///   write (`write(2)`, every ~8 Kio) happened while holding it: all the
+///   server's requests serialized on that lock, capping throughput
+///   regardless of the number of cores. Each shard lock is now only
+///   contended by the periodic flusher;
+/// * whole lines (`\n` included) are written in a single call: an
+///   `O_APPEND` `write(2)` on a regular file does not interleave with
+///   that of another descriptor, so the lines of two threads never mix
+///   (the order between threads may, however, vary by a few milliseconds
+///   — each line's timestamp is authoritative);
+/// * each thread keeps a local name → file cache: no global `RwLock`, no
+///   path allocation per request.
 pub struct VhostLogWriter {
     files: std::sync::RwLock<HashMap<String, std::sync::Arc<ShardedFile>>>,
 }
 
-/// Un fichier journal et ses tampons par thread, ouverts à la demande.
+/// A log file and its per-thread buffers, opened on demand.
 struct ShardedFile {
     path: PathBuf,
     shards: Box<[Mutex<Option<BufWriter<File>>>]>,
 }
 
-/// Taille de chaque tampon : ~400 lignes, donc un `write(2)` toutes les
-/// ~400 requêtes par thread au lieu de toutes les ~50.
+/// Size of each buffer: ~400 lines, so a `write(2)` every ~400 requests
+/// per thread instead of every ~50.
 const SHARD_BUF: usize = 64 * 1024;
 
 fn shard_count() -> usize {
@@ -425,7 +423,7 @@ fn shard_count() -> usize {
         .clamp(4, 128)
 }
 
-/// Numéro de shard de ce thread, attribué une fois en tourniquet.
+/// Shard number of this thread, assigned once round-robin.
 fn shard_index(n: usize) -> usize {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -449,7 +447,7 @@ impl ShardedFile {
         Ok(BufWriter::with_capacity(SHARD_BUF, file))
     }
 
-    /// `line` doit déjà se terminer par `\n`.
+    /// `line` must already end with `\n`.
     fn write_line(&self, line: &[u8]) {
         let shard = &self.shards[shard_index(self.shards.len())];
         let Ok(mut guard) = shard.lock() else { return };
@@ -985,14 +983,15 @@ fn push_local_time(line: &mut String) {
     thread_local! {
         static CACHE: std::cell::RefCell<(i64, String)> = const { std::cell::RefCell::new((i64::MIN, String::new())) };
     }
-    let now = chrono::Local::now();
-    let sec = now.timestamp();
+    let now = jiff::Timestamp::now();
+    let sec = now.as_second();
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if c.0 != sec {
             c.1.clear();
             use std::fmt::Write as _;
-            let _ = write!(c.1, "{}", now.format("%Y-%m-%d %H:%M:%S"));
+            let zdt = now.to_zoned_datetime(jiff::tz::TimeZone::system());
+            let _ = write!(c.1, "{}", zdt.strftime("%Y-%m-%d %H:%M:%S"));
             c.0 = sec;
         }
         line.push_str(&c.1);

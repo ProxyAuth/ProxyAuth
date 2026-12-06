@@ -1,9 +1,29 @@
 #[cfg(test)]
 mod tests {
+    use crate::helpers::routes::reset_routes_order;
     use proxyauth::config::config::{AppConfig, RouteRule};
     use proxyauth::network::proxy::{
         find_route_for_redirect_path, init_routes_order, match_route_idx, resolve_tag_csrf_token,
     };
+    use std::sync::Mutex;
+
+    /// Les tests partagent le `static` `ORDERED_ROUTE_IDX` — un seul
+    /// thread peut appeler `init_routes_order` à la fois, sinon un test
+    /// écrase le cache du suivant et les deux échouent.
+    static ROUTES_ORDER_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Verrouille le `static` global, initialise les routes, exécute
+    /// `f` avec ces routes, puis réinitialise. Les assertions doivent
+    /// se faire **dans** le closure : `find_route_for_redirect_path`
+    /// retourne `Option<&RouteRule>` (borrow du `Vec` local), qui ne
+    /// peut pas survivre au retour de `with_routes`.
+    fn with_routes(routes: Vec<RouteRule>, f: impl FnOnce(&[RouteRule])) {
+        let _guard = ROUTES_ORDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_routes_order();
+        init_routes_order(&routes);
+        f(&routes);
+        reset_routes_order();
+    }
 
     /// `prefix` is `RouteRule`'s one genuinely required field (no
     /// serde default) — every other field does have one, so a minimal
@@ -30,7 +50,8 @@ mod tests {
             None => String::new(),
         };
         let json = format!(r#"{{"prefix": "{prefix}"{csrf_field}}}"#);
-        serde_json::from_str(&json).expect("RouteRule must deserialize with just prefix + optional csrf_token")
+        serde_json::from_str(&json)
+            .expect("RouteRule must deserialize with just prefix + optional csrf_token")
     }
 
     /// `token_expiry_seconds`/`secret`/`users` are `AppConfig`'s only
@@ -43,9 +64,11 @@ mod tests {
             None => String::new(),
         };
         let json = format!(
-            r#"{{"token_expiry_seconds": 3600, "secret": "test-secret", "users": []{csrf_field}}}"#
+            r#"{{"token_expiry_seconds": 3600, "secret": "test-secret", "users": [], "log": {{"type": "disabled"}}{csrf_field}}}"#
         );
-        serde_json::from_str(&json).expect("AppConfig must deserialize with just the 3 required fields + optional csrf_token")
+        serde_json::from_str(&json).expect(
+            "AppConfig must deserialize with just the required fields + optional csrf_token",
+        )
     }
 
     #[test]
@@ -61,14 +84,15 @@ mod tests {
             rule("/", &["demo.proxyauth.app"]),
             rule("/app", &["demo.proxyauth.app"]),
         ];
-
-        let found = find_route_for_redirect_path("/", Some("demo.proxyauth.app"), &routes);
-        assert!(found.is_some());
-        assert_eq!(
-            found.unwrap().vhost,
-            vec!["demo.proxyauth.app".to_string()],
-            "must pick demo.proxyauth.app's own route, not cv.example.com's — even though cv's comes first in the list"
-        );
+        with_routes(routes, |routes| {
+            let found = find_route_for_redirect_path("/", Some("demo.proxyauth.app"), routes)
+                .expect("a route matching / + demo.proxyauth.app must exist");
+            assert_eq!(
+                found.vhost,
+                vec!["demo.proxyauth.app".to_string()],
+                "must pick demo.proxyauth.app's own route, not cv.example.com's — even though cv's comes first in the list"
+            );
+        });
     }
 
     #[test]
@@ -80,9 +104,11 @@ mod tests {
             rule("/", &["cv.example.com"]),
             rule("/", &["demo.proxyauth.app"]),
         ];
-
-        let found = find_route_for_redirect_path("/", Some("cv.example.com"), &routes);
-        assert_eq!(found.unwrap().vhost, vec!["cv.example.com".to_string()]);
+        with_routes(routes, |routes| {
+            let found = find_route_for_redirect_path("/", Some("cv.example.com"), routes)
+                .expect("a route matching / + cv.example.com must exist");
+            assert_eq!(found.vhost, vec!["cv.example.com".to_string()]);
+        });
     }
 
     #[test]
@@ -90,8 +116,12 @@ mod tests {
         // A route with no `vhost` at all (empty list) is a catch-all —
         // matches any host, same semantics as normal request routing.
         let routes = vec![rule("/", &[])];
-        let found = find_route_for_redirect_path("/", Some("anything.example.com"), &routes);
-        assert!(found.is_some());
+        with_routes(routes, |routes| {
+            assert!(
+                find_route_for_redirect_path("/", Some("anything.example.com"), routes).is_some(),
+                "a catch-all route must match any host"
+            );
+        });
     }
 
     #[test]
@@ -122,29 +152,40 @@ mod tests {
             rule("/", &[]), // catch-all, listed first -> wins, by list order
             rule("/", &["demo.proxyauth.app"]),
         ];
-        let found = find_route_for_redirect_path("/", Some("demo.proxyauth.app"), &routes);
-        assert_eq!(found.unwrap().vhost, Vec::<String>::new());
+        with_routes(routes, |routes| {
+            let found = find_route_for_redirect_path("/", Some("demo.proxyauth.app"), routes)
+                .expect("a route matching / must exist");
+            assert_eq!(
+                found.vhost,
+                Vec::<String>::new(),
+                "catch-all listed first wins, by list order"
+            );
+        });
 
         // Swap the listing order -> the vhost-specific one wins instead,
         // confirming this really is list-order-dependent, not some
         // fixed "catch-all always wins" rule.
-        let routes_swapped = vec![
-            rule("/", &["demo.proxyauth.app"]),
-            rule("/", &[]),
-        ];
-        let found_swapped =
-            find_route_for_redirect_path("/", Some("demo.proxyauth.app"), &routes_swapped);
-        assert_eq!(
-            found_swapped.unwrap().vhost,
-            vec!["demo.proxyauth.app".to_string()]
-        );
+        let routes_swapped = vec![rule("/", &["demo.proxyauth.app"]), rule("/", &[])];
+        with_routes(routes_swapped, |routes| {
+            let found = find_route_for_redirect_path("/", Some("demo.proxyauth.app"), routes)
+                .expect("a route matching / must exist");
+            assert_eq!(
+                found.vhost,
+                vec!["demo.proxyauth.app".to_string()],
+                "vhost-specific listed first wins, by list order"
+            );
+        });
     }
 
     #[test]
     fn find_route_for_redirect_path_none_for_unknown_host_with_no_catchall() {
         let routes = vec![rule("/", &["demo.proxyauth.app"])];
-        let found = find_route_for_redirect_path("/", Some("unknown.example.com"), &routes);
-        assert!(found.is_none());
+        with_routes(routes, |routes| {
+            assert!(
+                find_route_for_redirect_path("/", Some("unknown.example.com"), routes).is_none(),
+                "no catch-all and no matching vhost -> None"
+            );
+        });
     }
 
     #[test]
@@ -157,8 +198,11 @@ mod tests {
             rule("/", &["demo.proxyauth.app"]),
             rule("/app", &["demo.proxyauth.app"]),
         ];
-        let found = find_route_for_redirect_path("/app", Some("demo.proxyauth.app"), &routes);
-        assert_eq!(found.unwrap().prefix, "/app");
+        with_routes(routes, |routes| {
+            let found = find_route_for_redirect_path("/app", Some("demo.proxyauth.app"), routes)
+                .expect("a route matching /app + demo.proxyauth.app must exist");
+            assert_eq!(found.prefix, "/app");
+        });
     }
 
     // ── resolve_tag_csrf_token ──────────────────────────────────────
@@ -227,52 +271,50 @@ mod tests {
     /// `/app` (protected) plus a catch-all `/`. `build_route_order` puts
     /// `/` last, so `/app` and every disguised spelling must resolve to
     /// index 0, and only genuinely different paths fall to index 1.
-    fn protected_then_catch_all() -> Vec<RouteRule> {
-        let routes = vec![rule("/app", &[]), rule("/", &[])];
-        init_routes_order(&routes);
-        routes
-    }
-
     #[test]
     fn disguised_paths_resolve_to_the_protected_route() {
-        let routes = protected_then_catch_all();
-        for path in [
-            "/app",
-            "/app/",
-            "/app/sub",
-            "/app/../app",       // dot segments normalise back to /app
-            "/app/./sub",
-            "//app",             // redundant leading slashes
-            "///app///sub",
-            "/app%2Fsub",        // percent-encoded slash
-            "/app%2f..%2fapp",
-            "/app\\sub",         // backslash separator
-            "/./app",
-        ] {
-            assert_eq!(
-                match_route_idx(path, None, &routes),
-                Some(0),
-                "path {path:?} must route to the protected /app route, not the catch-all"
-            );
-        }
+        let routes = vec![rule("/app", &[]), rule("/", &[])];
+        with_routes(routes, |routes| {
+            for path in [
+                "/app",
+                "/app/",
+                "/app/sub",
+                "/app/../app", // dot segments normalise back to /app
+                "/app/./sub",
+                "//app", // redundant leading slashes
+                "///app///sub",
+                "/app%2Fsub", // percent-encoded slash
+                "/app%2f..%2fapp",
+                "/app\\sub", // backslash separator
+                "/./app",
+            ] {
+                assert_eq!(
+                    match_route_idx(path, None, routes),
+                    Some(0),
+                    "path {path:?} must route to the protected /app route, not the catch-all"
+                );
+            }
+        });
     }
 
     #[test]
     fn sibling_and_different_paths_do_not_hit_the_protected_route() {
-        let routes = protected_then_catch_all();
-        for path in [
-            "/application", // substring, not a prefix boundary
-            "/app-extra",
-            "/apps",
-            "/other",
-            "/APP", // case-sensitive: a different path
-        ] {
-            assert_eq!(
-                match_route_idx(path, None, &routes),
-                Some(1),
-                "path {path:?} must fall to the catch-all, never silently onto /app"
-            );
-        }
+        let routes = vec![rule("/app", &[]), rule("/", &[])];
+        with_routes(routes, |routes| {
+            for path in [
+                "/application", // substring, not a prefix boundary
+                "/app-extra",
+                "/apps",
+                "/other",
+                "/APP", // case-sensitive: a different path
+            ] {
+                assert_eq!(
+                    match_route_idx(path, None, routes),
+                    Some(1),
+                    "path {path:?} must fall to the catch-all, never silently onto /app"
+                );
+            }
+        });
     }
 
     #[test]
@@ -281,12 +323,95 @@ mod tests {
         // and a path outside the prefix matches nothing at all rather
         // than leaking onto the protected route.
         let routes = vec![rule("/app", &[])];
-        init_routes_order(&routes);
+        with_routes(routes, |routes| {
+            assert_eq!(match_route_idx("/app/../app", None, routes), Some(0));
+            assert_eq!(match_route_idx("//app//x", None, routes), Some(0));
+            assert_eq!(match_route_idx("/application", None, routes), None);
+            assert_eq!(match_route_idx("/APP", None, routes), None);
+        });
+    }
+}
 
-        assert_eq!(match_route_idx("/app/../app", None, &routes), Some(0));
-        assert_eq!(match_route_idx("//app//x", None, &routes), Some(0));
-        assert_eq!(match_route_idx("/application", None, &routes), None);
-        assert_eq!(match_route_idx("/APP", None, &routes), None);
+#[cfg(test)]
+mod cookie_header_tests {
+    use proxyauth::hyper_web::test::TestRequest;
+    use proxyauth::network::proxy::{joined_cookie_header, request_cookie};
+
+    /// Navigateur en HTTP/2 : une ligne `Cookie` par cookie, et un cookie de
+    /// consentement (régie publicitaire) envoyé avant `session_token`.
+    #[tokio::test]
+    async fn session_cookie_found_in_any_cookie_line() {
+        let req = TestRequest::default()
+            .append_header(("cookie", "FCCDCF=%5Bnull%2Cnull%5D"))
+            .append_header(("cookie", "session_token=abc123"))
+            .to_http_request();
+        assert_eq!(request_cookie(&req, "session_token"), Some("abc123"));
+        assert_eq!(request_cookie(&req, "FCCDCF"), Some("%5Bnull%2Cnull%5D"));
+        assert_eq!(
+            joined_cookie_header(&req).as_deref(),
+            Some("FCCDCF=%5Bnull%2Cnull%5D; session_token=abc123")
+        );
     }
 
+    #[tokio::test]
+    async fn single_line_and_absent_cookie() {
+        let req = TestRequest::default()
+            .append_header(("cookie", "a=1; session_token=xyz; b=2"))
+            .to_http_request();
+        assert_eq!(request_cookie(&req, "session_token"), Some("xyz"));
+        let empty = TestRequest::default().to_http_request();
+        assert_eq!(request_cookie(&empty, "session_token"), None);
+        assert_eq!(joined_cookie_header(&empty), None);
+        // Un nom qui ne fait que commencer pareil n'est pas confondu.
+        let other = TestRequest::default()
+            .append_header(("cookie", "session_token_old=1"))
+            .to_http_request();
+        assert_eq!(request_cookie(&other, "session_token"), None);
+    }
+}
+
+#[cfg(test)]
+mod forwarded_ip_tests {
+    use proxyauth::network::proxy::{html_escape, resolve_client_ip};
+    use std::net::IpAddr;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+    // 10.0.0.5 is our load balancer; loopback is always trusted.
+    fn trusted(i: &IpAddr) -> bool {
+        i.is_loopback() || *i == ip("10.0.0.5")
+    }
+
+    #[test]
+    fn a_client_cannot_choose_its_ip() {
+        // nginx appends the real address to whatever the client sent.
+        let got = resolve_client_ip(ip("10.0.0.5"), &["1.2.3.4, 203.0.113.9"], None, trusted);
+        assert_eq!(
+            got,
+            ip("203.0.113.9"),
+            "the right-most untrusted hop is the client"
+        );
+        // Two trusted hops in front: still the first untrusted from the right.
+        let got = resolve_client_ip(
+            ip("127.0.0.1"),
+            &["6.6.6.6, 203.0.113.9, 10.0.0.5"],
+            None,
+            trusted,
+        );
+        assert_eq!(got, ip("203.0.113.9"));
+    }
+
+    #[test]
+    fn no_trusted_hops_falls_back_to_the_connection_ip() {
+        let got = resolve_client_ip(ip("8.8.8.8"), &["1.1.1.1"], None, |_| false);
+        assert_eq!(got, ip("8.8.8.8"));
+    }
+
+    #[test]
+    fn html_escape_escapes_the_usual_offenders() {
+        assert_eq!(html_escape("a<b>&c"), "a&lt;b&gt;&amp;c");
+        assert_eq!(html_escape("say \"hi\""), "say &quot;hi&quot;");
+        assert_eq!(html_escape("no specials"), "no specials");
+    }
 }

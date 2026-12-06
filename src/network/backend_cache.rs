@@ -1,9 +1,9 @@
-//! Cache des réponses du backend (`cache_backend`), par vhost ou par route.
+//! Backend response cache (`cache_backend`), per vhost or per route.
 //!
 //! ```yaml
 //! vhosts:
 //!   - vhost: ["app.example.com"]
-//!     cache_backend: true                # ou un bloc :
+//!     cache_backend: true                # or a block:
 //!     # cache_backend:
 //!     #   max_memory: "128MB"
 //!     #   max_object_size: "2MB"
@@ -13,70 +13,70 @@
 //!         target: "http://127.0.0.1:3000"
 //!       - prefix: "/api/live"
 //!         target: "http://127.0.0.1:3000"
-//!         cache_backend: false           # une route peut s'en retirer
+//!         cache_backend: false           # a route can opt out
 //! ```
 //!
-//! ProxyAuth se comporte comme un cache partagé au sens de la RFC 9111 :
-//! **c'est le backend qui décide**, par ses en-têtes.
+//! ProxyAuth behaves as a shared cache per RFC 9111:
+//! **the backend decides**, via its headers.
 //!
-//! Une réponse est gardée seulement si :
-//! * la requête est un `GET` (un `HEAD` est servi depuis l'entrée du
-//!   `GET`), sans `Range`, sans `Cache-Control: no-store` ;
-//! * le statut est cachable (200, 203, 204, 300, 301, 308, 404, 410) ;
-//! * la réponse n'a ni `no-store`, ni `private`, ni `Set-Cookie`, ni
-//!   `Vary: *` ;
-//! * le backend donne une durée (`s-maxage`, `max-age`, `Expires`), ou
-//!   `default_ttl` s'applique à une réponse sans aucun en-tête de cache,
-//!   ou elle porte un validateur (`ETag`, `Last-Modified`) avec `no-cache` ;
-//! * sa taille est ≤ `max_object_size` : annoncée (`Content-Length`), ou
-//!   constatée en lisant une réponse envoyée en flux, qui passe sans être
-//!   gardée dès qu'elle dépasse la limite.
+//! A response is kept only if:
+//! * the request is a `GET` (a `HEAD` is served from the `GET`
+//!   entry), no `Range`, no `Cache-Control: no-store`;
+//! * the status is cacheable (200, 203, 204, 300, 301, 308, 404, 410);
+//! * the response has no `no-store`, no `private`, no `Set-Cookie`, no
+//!   `Vary: *`;
+//! * the backend gives a duration (`s-maxage`, `max-age`, `Expires`), or
+//!   `default_ttl` applies to a response with no cache headers at all,
+//!   or it carries a validator (`ETag`, `Last-Modified`) with `no-cache`;
+//! * its size is ≤ `max_object_size`: announced (`Content-Length`), or
+//!   observed while reading a streamed response, which passes without being
+//!   kept as soon as it exceeds the limit.
 //!
-//! **Requêtes authentifiées** (`Authorization`, un cookie quelconque, ou
-//! un utilisateur ProxyAuth transmis au backend dans `X-User`) : la
-//! réponse peut être propre à la personne. Elle n'est stockée, et une
-//! entrée ne leur est servie, que si le backend l'a explicitement déclarée
-//! partageable (`Cache-Control: public` ou `s-maxage`). Un backend qui
-//! ignore tout du cache ne peut donc pas provoquer de fuite entre
-//! utilisateurs.
+//! **Authenticated requests** (`Authorization`, any cookie, or a
+//! ProxyAuth user passed to the backend in `X-User`): the
+//! response may be person-specific. It is stored, and an
+//! entry served to them, only if the backend explicitly declared it
+//! shareable (`Cache-Control: public` or `s-maxage`). A backend that
+//! knows nothing about caching cannot therefore cause a leak between
+//! users.
 //!
-//! Au service : `Vary` est respecté (une variante par valeur des en-têtes
-//! nommés), une entrée périmée ou marquée `no-cache` est revalidée auprès
-//! du backend (`If-None-Match` / `If-Modified-Since`, `304` → copie
-//! servie), `Cache-Control: no-cache` côté client force une réponse
-//! fraîche. `Age` et `X-Cache: HIT | MISS | REVALIDATED` sont ajoutés.
-//! Une seule requête par ressource part vers le backend pendant un
-//! rechargement ; les autres attendent son résultat.
+//! On serving: `Vary` is honored (one variant per value of the named
+//! headers), an expired or `no-cache` marked entry is revalidated with the
+//! backend (`If-None-Match` / `If-Modified-Since`, `304` → copy
+//! served), client-side `Cache-Control: no-cache` forces a fresh
+//! response. `Age` and `X-Cache: HIT | MISS | REVALIDATED` are added.
+//! Only one request per resource goes to the backend during a
+//! reload; the others wait for its result.
 //!
 //! # force_cache
 //!
-//! `force_cache: true` (avec `ttl`) : ProxyAuth garde les réponses
-//! pendant `ttl` secondes **même si le backend l'interdit** (`no-store`,
-//! `private`, `no-cache`, `max-age=0`, aucun en-tête). Restent exclus :
-//! les statuts d'erreur, les réponses trop grosses, les méthodes autres
-//! que `GET`/`HEAD`. Deux garde-fous :
-//! * le client non plus n'a pas son mot à dire : `Cache-Control: no-cache`
-//!   (rechargement du navigateur), `Pragma: no-cache` ou `no-store` côté
-//!   requête n'empêchent pas de servir la copie ;
-//! * une requête qui porte une identité reçoit **sa propre copie** (clé
-//!   dérivée de `X-User`, sinon `Authorization`, sinon `Cookie`) : un
-//!   utilisateur ne voit jamais la page d'un autre ;
-//! * `Set-Cookie` n'est jamais gardé : il part avec la réponse qui l'a
-//!   reçu, pas avec les copies.
+//! `force_cache: true` (with `ttl`): ProxyAuth keeps responses
+//! for `ttl` seconds **even if the backend forbids it** (`no-store`,
+//! `private`, `no-cache`, `max-age=0`, no headers). Excluded:
+//! error statuses, responses too large, methods other than
+//! `GET`/`HEAD`. Two safeguards:
+//! * the client has no say either: `Cache-Control: no-cache`
+//!   (browser reload), `Pragma: no-cache` or `no-store` on the
+//!   request side do not prevent serving the copy;
+//! * a request carrying an identity receives **its own copy** (key
+//!   derived from `X-User`, else `Authorization`, else `Cookie`): a
+//!   user never sees another's page;
+//! * `Set-Cookie` is never kept: it goes with the response that
+//!   received it, not with the copies.
 //!
-//! `identity_cookie: <nom>` : seul ce cookie identifie l'utilisateur (sa
-//! session) ; les autres (`_csrf`, statistiques) ne créent plus une copie
-//! par valeur, et une requête sans lui est anonyme. `shared: true` (avec
-//! `force_cache`) : une seule copie pour tous, identité ignorée — pour un
-//! contenu identique pour tout le monde.
+//! `identity_cookie: <name>`: only this cookie identifies the user (their
+//! session); the others (`_csrf`, statistics) no longer create a copy
+//! per value, and a request without it is anonymous. `shared: true` (with
+//! `force_cache`): a single copy for everyone, identity ignored — for
+//! content identical for everyone.
 //!
 //! # type: ram | disk
 //!
-//! `ram` (défaut) : en mémoire, perdu au redémarrage. `disk` : LMDB sous
-//! `/opt/proxyauth/db/backend_cache/<cache>/`, conservé au redémarrage ;
-//! `max_size` (ou `max_memory`) en fixe la taille. Les dates étant
-//! enregistrées en temps Unix, le TTL est respecté de la même façon dans
-//! les deux cas.
+//! `ram` (default): in memory, lost on restart. `disk`: LMDB under
+//! `/opt/proxyauth/db/backend_cache/<cache>/`, preserved on restart;
+//! `max_size` (or `max_memory`) fixes its size. Dates being
+//! stored as Unix time, the TTL is honored the same way in
+//! both cases.
 
 use bytes::Bytes;
 use dashmap::DashMap;
@@ -91,41 +91,40 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::config::config::RouteRule;
 use crate::config::internal_cache::ByteSize;
 
-/// Réglages de `cache_backend`. `cache_backend: true` = valeurs par défaut.
+/// `cache_backend` settings. `cache_backend: true` = default values.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BackendCacheConfig {
     pub enabled: bool,
-    /// Mémoire de ce cache (défaut 64 Mo).
+    /// Memory for this cache (default 64 MiB).
     pub max_memory: Option<ByteSize>,
-    /// Au-delà, une réponse n'est jamais gardée (défaut 1 Mo).
+    /// Beyond this, a response is never kept (default 1 MiB).
     pub max_object_size: Option<ByteSize>,
-    /// Durée, en secondes, pour une réponse qui ne porte **aucun** en-tête
-    /// de cache. `0` (défaut) : ne pas garder ces réponses.
+    /// Duration in seconds for a response carrying **no** cache headers
+    /// at all. `0` (default): do not keep such responses.
     pub default_ttl: u64,
-    /// Ajoute `X-Cache-Reason` aux réponses : pourquoi une réponse n'a pas
-    /// été gardée (ou qu'elle vient de l'être). Pour la mise au point.
+    /// Adds `X-Cache-Reason` to responses: why a response was not kept
+    /// (or was just stored). For debugging.
     pub debug: bool,
-    /// Où sont gardées les réponses : `ram` (défaut) ou `disk` (LMDB sous
-    /// `/opt/proxyauth/db/backend_cache/`, conservé après un redémarrage).
+    /// Where responses are stored: `ram` (default) or `disk` (LMDB under
+    /// `/opt/proxyauth/db/backend_cache/`, preserved across restarts).
     #[serde(rename = "type")]
     pub kind: StoreKind,
-    /// Garder les réponses même si le backend l'interdit (`no-store`,
-    /// `private`, pas d'en-tête…), pendant `ttl` secondes. Voir
+    /// Keep responses even if the backend forbids it (`no-store`,
+    /// `private`, no headers…), for `ttl` seconds. See
     /// [`force_cache`](self#force_cache).
     pub force_cache: bool,
-    /// Le cookie qui identifie un utilisateur (son cookie de session, par
-    /// exemple `i_like_gitea`). Seul lui distingue les copies : les autres
-    /// cookies (`_csrf`, statistiques…) sont ignorés, et une requête sans
-    /// lui compte comme anonyme. Sans ce réglage, tout l'en-tête `Cookie`
-    /// sert d'identité — et un cookie qui change à chaque page empêche
-    /// toute réutilisation.
+    /// The cookie that identifies a user (their session cookie, e.g.
+    /// `i_like_gitea`). Only this one distinguishes copies: other cookies
+    /// (`_csrf`, statistics…) are ignored, and a request without it counts
+    /// as anonymous. Without this setting, the whole `Cookie` header
+    /// serves as identity — and a cookie that changes on every page
+    /// prevents any reuse.
     pub identity_cookie: Option<String>,
-    /// Avec `force_cache` : une seule copie pour **tous** les visiteurs,
-    /// cookies et identité ignorés. Seulement pour un contenu identique
-    /// pour tout le monde.
+    /// With `force_cache`: a single copy for **all** visitors, cookies and
+    /// identity ignored. Only for content identical for everyone.
     pub shared: bool,
-    /// Rempli par `expand_vhost_groups` quand la route hérite le bloc de
-    /// son groupe : les routes du groupe partagent alors un seul cache.
+    /// Filled by `expand_vhost_groups` when the route inherits the block
+    /// from its group: the group's routes then share a single cache.
     #[serde(skip)]
     pub inherited_from_group: Option<usize>,
 }
@@ -147,7 +146,7 @@ impl Default for BackendCacheConfig {
     }
 }
 
-/// `type:` de `cache_backend`.
+/// `type:` of `cache_backend`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StoreKind {
@@ -177,7 +176,7 @@ struct BlockForm {
     identity_cookie: Option<String>,
     #[serde(default)]
     shared: bool,
-    /// Taille du cache ; synonyme de `max_memory` (plus parlant en
+    /// Cache size; synonym of `max_memory` (more meaningful with
     /// `type: disk`).
     #[serde(default)]
     max_size: Option<ByteSize>,
@@ -219,14 +218,14 @@ impl<'de> Deserialize<'de> for BackendCacheConfig {
 
 const DEFAULT_MAX_MEMORY: u64 = 64 * 1024 * 1024;
 const DEFAULT_MAX_OBJECT: u64 = 1024 * 1024;
-/// Une ressource dont la réponse n'est pas cachable est marquée « à ne pas
-/// mettre en cache » ce temps-là : les requêtes suivantes vont directement
-/// au backend, sans s'attendre les unes les autres.
+/// A resource whose response is not cacheable is marked "do not cache"
+/// for this duration: subsequent requests go straight to the backend,
+/// without waiting on each other.
 const PASS_FOR: Duration = Duration::from_secs(10);
-/// Entrée périmée mais revalidable (`ETag` / `Last-Modified`) : gardée ce
-/// temps-là après sa fin de fraîcheur, pour une revalidation `304`.
+/// Expired but revalidatable entry (`ETag` / `Last-Modified`): kept for
+/// this long after its freshness ends, for a `304` revalidation.
 const KEEP_STALE_FOR: Duration = Duration::from_secs(3600);
-/// Variantes `Vary` gardées au plus par ressource.
+/// Maximum `Vary` variants kept per resource.
 const MAX_VARIANTS: usize = 8;
 
 impl BackendCacheConfig {
@@ -275,17 +274,17 @@ struct Cached {
     status: StatusCode,
     headers: HeaderMap,
     body: Bytes,
-    /// Pour `Age`.
+    /// For `Age`.
     stored_at: Instant,
-    /// Âge déjà annoncé par le backend (`Age`), en secondes.
+    /// Age already announced by the backend (`Age`), in seconds.
     initial_age: u64,
     fresh_until: Instant,
     keep_until: Instant,
-    /// `public` ou `s-maxage` : servable aux requêtes authentifiées.
+    /// `public` or `s-maxage`: servable to authenticated requests.
     shared_explicit: bool,
-    /// `no-cache` : revalider à chaque usage.
+    /// `no-cache`: revalidate on every use.
     always_revalidate: bool,
-    /// Valeurs, dans la requête d'origine, des en-têtes nommés par `Vary`.
+    /// Values from the original request for the headers named by `Vary`.
     vary: Vec<(HeaderName, Option<HeaderValue>)>,
 }
 
@@ -331,7 +330,7 @@ impl quick_cache::Weighter<[u8; 32], Slot> for SlotWeighter {
     }
 }
 
-/// Un cache : un vhost (routes qui héritent du groupe) ou une route.
+/// A cache: a vhost (routes that inherit from the group) or a route.
 pub struct BackendCache {
     cfg: BackendCacheConfig,
     slots: SlotStore,
@@ -361,12 +360,12 @@ impl BackendCache {
     }
 }
 
-/// Le stockage d'un cache. Le reste du module ne voit que `get` et
-/// `insert` : la RAM et le disque se comportent pareil, TTL compris.
+/// A cache's storage. The rest of the module only sees `get` and
+/// `insert`: RAM and disk behave the same way, TTL included.
 enum SlotStore {
     Ram(quick_cache::sync::Cache<[u8; 32], Slot, SlotWeighter>),
-    /// Réponses dans LMDB ; les marques « à ne pas mettre en cache » (10 s)
-    /// restent en mémoire, elles n'ont pas à survivre à un redémarrage.
+    /// Responses in LMDB; the "do not cache" marks (10 s) stay in
+    /// memory — they do not need to survive a restart.
     Disk {
         db: Arc<DiskStore>,
         passes: quick_cache::sync::Cache<[u8; 32], Instant>,
@@ -408,15 +407,14 @@ impl SlotStore {
 const DISK_ROOT: &str = "/opt/proxyauth/db/backend_cache";
 const DISK_FORMAT: u8 = 1;
 
-/// Réponses gardées sur disque, une base LMDB par cache. Les dates sont
-/// enregistrées en temps Unix, pour rester valables après un redémarrage :
-/// une entrée périmée n'est jamais servie, et une tâche de fond les
-/// supprime chaque minute.
+/// Responses kept on disk, one LMDB database per cache. Dates are stored
+/// as Unix time so they remain valid after a restart: an expired entry is
+/// never served, and a background task removes them every minute.
 pub struct DiskStore {
     path: std::path::PathBuf,
     size: u64,
-    /// Ouvert au premier usage, donc après l'abandon des privilèges root :
-    /// les fichiers appartiennent à `run_user`, qui peut les écrire.
+    /// Opened on first use, i.e. after dropping root privileges: the
+    /// files belong to `run_user`, who can write them.
     opened: OnceLock<Option<(lmdb::Environment, lmdb::Database)>>,
 }
 
@@ -456,8 +454,8 @@ impl DiskStore {
         let env = lmdb::Environment::new()
             .set_max_dbs(1)
             .set_map_size(self.size as usize)
-            // Un cache se reconstruit : inutile de forcer chaque écriture
-            // sur le disque, c'est ce qui coûterait le plus cher.
+            // A cache is rebuilt: no need to force every write to disk,
+            // that would be the most expensive operation.
             .set_flags(lmdb::EnvironmentFlags::NO_SYNC | lmdb::EnvironmentFlags::NO_META_SYNC)
             .open(&self.path)
             .map_err(|e| format!("cannot open LMDB at {}: {e}", self.path.display()))?;
@@ -500,9 +498,9 @@ impl DiskStore {
         match write(&bytes) {
             Ok(()) => {}
             Err(lmdb::Error::MapFull) => {
-                // Plein : on retire ce qui a expiré ; si cela ne suffit
-                // pas, on repart d'un cache vide plutôt que de refuser
-                // indéfiniment toute nouvelle entrée.
+                // Full: remove expired entries; if that is not enough,
+                // start with an empty cache rather than refusing new
+                // entries indefinitely.
                 if self.purge_expired() == 0 {
                     self.clear();
                 }
@@ -520,7 +518,7 @@ impl DiskStore {
         }
     }
 
-    /// Supprime les entrées dont toutes les variantes ont expiré.
+    /// Removes entries whose variants have all expired.
     fn purge_expired(&self) -> usize {
         use lmdb::{Cursor, Transaction};
         let Some((env, db)) = self.handle() else {
@@ -572,7 +570,7 @@ fn unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// `Instant` ↔ temps Unix (ms), par rapport à maintenant.
+/// `Instant` ↔ Unix time (ms), relative to now.
 fn instant_to_ms(t: Instant) -> u64 {
     let now_i = Instant::now();
     let now_ms = unix_ms();
@@ -643,8 +641,8 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Format : version, plus grande date de conservation (pour la purge sans
-/// tout décoder), nombre de variantes, puis chaque variante.
+/// Format: version, largest keep-until date (for purging without
+/// decoding everything), variant count, then each variant.
 fn encode_variants(variants: &[Arc<Cached>]) -> Vec<u8> {
     let mut w = Writer(Vec::new());
     w.u8(DISK_FORMAT);
@@ -745,9 +743,9 @@ struct Registry {
 
 static REGISTRY: OnceLock<Registry> = OnceLock::new();
 
-/// Portée du cache d'une route : son groupe `vhosts:` si elle en hérite le
-/// bloc, sinon elle-même. Indépendant des index, donc stable à travers un
-/// rechargement de routes.yml.
+/// Scope of a route's cache: its `vhosts:` group if it inherits the
+/// block, otherwise itself. Independent of indexes, so stable across a
+/// routes.yml reload.
 fn scope_of(rule: &RouteRule, cfg: &BackendCacheConfig) -> String {
     match cfg.inherited_from_group {
         Some(_) => format!("group:{}", rule.vhost.join(",")),
@@ -760,8 +758,8 @@ fn scope_of(rule: &RouteRule, cfg: &BackendCacheConfig) -> String {
     }
 }
 
-/// Construit les caches au démarrage. Un `cache_backend` ajouté plus tard
-/// par un rechargement de routes.yml prend effet au redémarrage suivant.
+/// Builds caches at startup. A `cache_backend` added later by a
+/// routes.yml reload takes effect on the next restart.
 pub fn init_backend_caches(routes: &[RouteRule]) -> Result<Vec<String>, String> {
     let mut by_scope: HashMap<String, Arc<BackendCache>> = HashMap::new();
     let mut summary = Vec::new();
@@ -819,8 +817,8 @@ pub fn init_backend_caches(routes: &[RouteRule]) -> Result<Vec<String>, String> 
         by_scope.insert(scope, cache);
     }
     if !disks.is_empty() {
-        // Les entrées expirées ne sont jamais servies ; cette tâche libère
-        // leur place sur le disque.
+        // Expired entries are never served; this task frees their
+        // space on disk.
         let _ = std::thread::Builder::new()
             .name("backend-cache-purge".into())
             .spawn(move || {
@@ -873,8 +871,8 @@ fn directives(headers: &HeaderMap) -> Directives {
             };
             match name.as_str() {
                 "no-store" => d.no_store = true,
-                // `no-cache="Set-Cookie"` et `private="..."` (forme avec
-                // champs) : traités comme la forme simple, plus stricte.
+                // `no-cache="Set-Cookie"` and `private="..."` (field form):
+                // treated like the simple form, which is stricter.
                 "no-cache" => d.no_cache = true,
                 "private" => d.private = true,
                 "public" => d.public = true,
@@ -889,19 +887,19 @@ fn directives(headers: &HeaderMap) -> Directives {
 
 fn http_date(v: &HeaderValue) -> Option<SystemTime> {
     let s = v.to_str().ok()?;
-    let dt = chrono::DateTime::parse_from_rfc2822(s.trim()).ok()?;
-    let secs = u64::try_from(dt.timestamp()).ok()?;
+    let ts = jiff::fmt::rfc2822::parse(s.trim()).ok()?.timestamp();
+    let secs = u64::try_from(ts.as_second()).ok()?;
     Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
 }
 
-/// Durée de fraîcheur annoncée par le backend, du point de vue d'un cache
-/// partagé : `s-maxage`, puis `max-age`, puis `Expires` − `Date`.
+/// Freshness duration announced by the backend, from a shared cache's
+/// point of view: `s-maxage`, then `max-age`, then `Expires` − `Date`.
 fn freshness(headers: &HeaderMap, d: &Directives, default_ttl: u64) -> Option<Duration> {
     if let Some(s) = d.s_maxage.or(d.max_age) {
         return Some(Duration::from_secs(s));
     }
     if let Some(exp) = headers.get(header::EXPIRES) {
-        // Une valeur invalide (`0`, `-1`) vaut « déjà expiré ».
+        // An invalid value (`0`, `-1`) means "already expired".
         let Some(exp) = http_date(exp) else {
             return Some(Duration::ZERO);
         };
@@ -919,15 +917,16 @@ fn freshness(headers: &HeaderMap, d: &Directives, default_ttl: u64) -> Option<Du
 
 const CACHEABLE_STATUS: &[u16] = &[200, 203, 204, 300, 301, 308, 404, 410];
 
-/// La requête porte une identité : sa réponse peut être propre à quelqu'un.
+/// The request carries an identity: its response may be specific to
+/// someone.
 #[cfg(test)]
 fn is_authenticated(req: &HeaderMap) -> bool {
     is_authenticated_with(req, None)
 }
 
-/// La requête porte une identité. Avec `identity_cookie`, seul ce cookie
-/// compte : une requête qui n'a que `_csrf` ou des cookies de statistiques
-/// est anonyme.
+/// The request carries an identity. With `identity_cookie`, only that
+/// cookie counts: a request with only `_csrf` or statistics cookies is
+/// anonymous.
 fn is_authenticated_with(req: &HeaderMap, identity_cookie: Option<&str>) -> bool {
     req.contains_key(header::AUTHORIZATION)
         || req.contains_key("x-user")
@@ -937,8 +936,7 @@ fn is_authenticated_with(req: &HeaderMap, identity_cookie: Option<&str>) -> bool
         }
 }
 
-/// Valeur d'un cookie de la requête (premier trouvé, tous en-têtes
-/// `Cookie` confondus).
+/// Value of a request cookie (first found, across all `Cookie` headers).
 fn cookie_value<'a>(req: &'a HeaderMap, name: &str) -> Option<&'a str> {
     req.get_all(header::COOKIE)
         .iter()
@@ -950,7 +948,7 @@ fn cookie_value<'a>(req: &'a HeaderMap, name: &str) -> Option<&'a str> {
         .filter(|v| !v.is_empty())
 }
 
-/// L'identité qui distingue les copies sous `force_cache`.
+/// The identity that distinguishes copies under `force_cache`.
 fn identity_of<'a>(req: &'a HeaderMap, identity_cookie: Option<&str>) -> &'a [u8] {
     if let Some(u) = req.get("x-user") {
         return u.as_bytes();
@@ -984,13 +982,13 @@ fn base_key(method_get: bool, url: &str, req: &HeaderMap) -> [u8; 32] {
 
 pub type ResponseBody = http_body_util::combinators::BoxBody<Bytes, hyper::Error>;
 
-/// Résultat de [`begin`].
+/// Result of [`begin`].
 pub enum Step {
-    /// Pas de cache pour cette requête : l'envoyer normalement.
+    /// No cache for this request: send it normally.
     Off,
-    /// Servie depuis le cache.
+    /// Served from the cache.
     Hit(hyper::Response<ResponseBody>),
-    /// À envoyer au backend ; passer la réponse à [`Pending::finish`].
+    /// To send to the backend; pass the response to [`Pending::finish`].
     Fetch(Pending),
 }
 
@@ -999,22 +997,22 @@ pub struct Pending {
     key: [u8; 32],
     request_headers: HeaderMap,
     authenticated: bool,
-    /// Entrée périmée en cours de revalidation.
+    /// Expired entry being revalidated.
     stale: Option<Arc<Cached>>,
-    /// Verrou de chargement : une seule requête par ressource.
+    /// Load lock: only one request per resource.
     _lock: Option<tokio::sync::OwnedMutexGuard<()>>,
     lock_key: Option<[u8; 32]>,
-    /// Requête qui ne passe pas par le cache (méthode, `Range`…) : la
-    /// réponse est seulement annotée en mode debug.
+    /// Request that does not go through the cache (method, `Range`…):
+    /// the response is only annotated in debug mode.
     bypass: Option<&'static str>,
-    /// Le client a demandé une réponse fraîche (`no-cache`).
+    /// The client asked for a fresh response (`no-cache`).
     forced: bool,
-    /// Sous `force_cache` : copie partagée ou propre à l'utilisateur (pour
+    /// Under `force_cache`: shared copy or user-specific copy (for
     /// `X-Cache-Reason`).
     copy_scope: Option<&'static str>,
 }
 
-/// `X-Cache-Reason`, en mode debug.
+/// `X-Cache-Reason`, in debug mode.
 fn annotate(headers: &mut HeaderMap, debug: bool, reason: &str) {
     if debug {
         if let Ok(v) = HeaderValue::from_str(reason) {
@@ -1026,7 +1024,7 @@ fn annotate(headers: &mut HeaderMap, debug: bool, reason: &str) {
 impl Drop for Pending {
     fn drop(&mut self) {
         if let Some(k) = self.lock_key.take() {
-            // Retire le verrou s'il ne sert plus qu'à nous.
+            // Remove the lock if it no longer serves anyone else.
             self.cache
                 .inflight
                 .remove_if(&k, |_, m| Arc::strong_count(m) <= 2);
@@ -1064,7 +1062,7 @@ fn find_variant(slot: &Slot, req: &HeaderMap, authenticated: bool) -> Option<Arc
     }
 }
 
-/// Avant d'envoyer `request` au backend. `url` est l'URL complète visée.
+/// Before sending `request` to the backend. `url` is the full target URL.
 pub async fn begin(
     rule: &RouteRule,
     method: &Method,
@@ -1075,8 +1073,8 @@ pub async fn begin(
     let Some(cache) = cache_for(rule) else {
         return Step::Off;
     };
-    // Requêtes qui ne passent pas par le cache. Sans debug, rien n'est
-    // ajouté à leur réponse ; avec, elles disent pourquoi.
+    // Requests that do not go through the cache. Without debug, nothing
+    // is added to their response; with, they explain why.
     let bypass = |reason: &'static str| {
         if cache.cfg.debug {
             Step::Fetch(Pending {
@@ -1102,10 +1100,10 @@ pub async fn begin(
         return bypass("request: Range");
     }
     let req_cc = directives(request);
-    // force_cache : c'est le proxy qui décide, ni le backend ni le client.
-    // Un rechargement du navigateur (`Cache-Control: no-cache`, `Pragma`)
-    // ou un `no-store` client ne font donc pas repartir la requête vers le
-    // backend : la copie est servie tant que son `ttl` court.
+    // force_cache: the proxy decides, neither the backend nor the client.
+    // A browser reload (`Cache-Control: no-cache`, `Pragma`) or a
+    // client `no-store` therefore does not send the request back to the
+    // backend: the copy is served while its `ttl` runs.
     let forced = cache.cfg.force_cache;
     if req_cc.no_store && !forced {
         return bypass("request: Cache-Control no-store");
@@ -1122,14 +1120,14 @@ pub async fn begin(
     let mut key = base_key(true, url, request);
     let mut copy_scope: Option<&'static str> = None;
     if cache.cfg.force_cache && cache.cfg.shared {
-        // `shared` : une seule copie pour tout le monde, identité ignorée.
+        // `shared`: a single copy for everyone, identity ignored.
         authenticated = false;
         copy_scope = Some("shared by all visitors");
     } else if cache.cfg.force_cache && authenticated {
-        // force_cache : le backend n'a plus son mot à dire sur le partage.
-        // Une requête qui porte une identité reçoit donc sa propre copie —
-        // clé dérivée de cette identité — et ne voit jamais celle d'un
-        // autre. Avec `identity_cookie`, seul ce cookie la définit.
+        // force_cache: the backend no longer has a say on sharing.
+        // A request carrying an identity therefore receives its own copy
+        // — key derived from that identity — and never sees another's.
+        // With `identity_cookie`, only that cookie defines it.
         let identity = identity_of(request, identity_cookie);
         copy_scope = Some("copy for this user");
         let mut h = blake3::Hasher::new();
@@ -1175,7 +1173,7 @@ pub async fn begin(
         }
     }
 
-    // Une seule requête par ressource vers le backend.
+    // Only one request per resource to the backend.
     let lock = cache
         .inflight
         .entry(key)
@@ -1184,7 +1182,7 @@ pub async fn begin(
     if let Ok(guard) = tokio::time::timeout(lock_timeout, lock.lock_owned()).await {
         pending._lock = Some(guard);
         pending.lock_key = Some(key);
-        // Une autre requête vient peut-être de la charger.
+        // Another request may have just loaded it.
         if !force_fresh {
             if let Ok(Some(c)) = lookup(&cache) {
                 if c.fresh_until > Instant::now() && !c.always_revalidate {
@@ -1197,8 +1195,8 @@ pub async fn begin(
 }
 
 impl Pending {
-    /// En-têtes conditionnels à ajouter à la requête envoyée au backend
-    /// quand une entrée périmée peut être revalidée.
+    /// Conditional headers to add to the request sent to the backend
+    /// when an expired entry can be revalidated.
     pub fn conditional_headers(&self) -> Vec<(HeaderName, HeaderValue)> {
         let Some(stale) = &self.stale else {
             return Vec::new();
@@ -1214,8 +1212,8 @@ impl Pending {
         out
     }
 
-    /// Après la réponse du backend : la garder si elle est cachable, ou
-    /// servir la copie revalidée sur un `304`.
+    /// After the backend response: keep it if cacheable, or serve the
+    /// revalidated copy on a `304`.
     pub async fn finish(
         self,
         resp: hyper::Response<ResponseBody>,
@@ -1232,7 +1230,7 @@ impl Pending {
         }
         let passing = matches!(self.cache.slots.get(&self.key), Some(Slot::Pass(until)) if until > Instant::now());
 
-        // Revalidation réussie.
+        // Successful revalidation.
         if resp.status() == StatusCode::NOT_MODIFIED {
             if let Some(stale) = &self.stale {
                 let d = directives(resp.headers());
@@ -1290,8 +1288,9 @@ impl Pending {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
         let forced = cfg.force_cache;
-        // force_cache : la durée est `ttl`, quoi que dise le backend, et
-        // `Vary: *` est ignoré (les autres `Vary` restent respectés).
+        // force_cache: the duration is `ttl`, regardless of what the
+        // backend says, and `Vary: *` is ignored (other `Vary` are
+        // still honored).
         let vary_names = if forced {
             vary_names.or_else(|| Some(Vec::new()))
         } else {
@@ -1306,12 +1305,12 @@ impl Pending {
             || parts.headers.contains_key(header::LAST_MODIFIED);
         let shared_explicit = d.public || d.s_maxage.is_some();
 
-        // Première règle non remplie, ou `None` si la réponse peut être
-        // gardée. Taille annoncée : bornée d'avance ; réponse en flux (sans
-        // `Content-Length`) : lue jusqu'à `max_object_size`, plus bas.
+        // First unmet rule, or `None` if the response can be kept.
+        // Announced size: bounded in advance; streamed response (no
+        // `Content-Length`): read up to `max_object_size`, below.
         let refused: Option<String> = if forced {
-            // Seules restent les limites qui protègent ProxyAuth lui-même :
-            // pas d'erreurs gardées, taille bornée.
+            // Only the limits that protect ProxyAuth itself remain:
+            // no error statuses kept, size bounded.
             if !CACHEABLE_STATUS.contains(&parts.status.as_u16()) {
                 Some(format!("status {} is not cacheable", parts.status.as_u16()))
             } else if let Some(l) = length.filter(|&l| l > cfg.max_object_size()) {
@@ -1352,8 +1351,8 @@ impl Pending {
         };
 
         if let Some(reason) = refused {
-            // Pas cachable : les requêtes suivantes pour cette ressource
-            // vont directement au backend, sans s'attendre.
+            // Not cacheable: subsequent requests for this resource go
+            // directly to the backend, without waiting.
             if self.stale.is_none() && self.cache.slots.get(&self.key).is_none() {
                 self.cache
                     .slots
@@ -1374,10 +1373,10 @@ impl Pending {
             return hyper::Response::from_parts(parts, body);
         }
 
-        // On lit le corps pour le garder. Taille annoncée : déjà bornée.
-        // Réponse en flux : lue trame par trame tant qu'elle reste sous
-        // `max_object_size` ; au-delà, ce qui a été lu est renvoyé suivi du
-        // reste du flux, sans rien garder.
+        // Read the body to keep it. Announced size: already bounded.
+        // Streamed response: read frame by frame while it stays under
+        // `max_object_size`; beyond that, what was read is sent back
+        // followed by the rest of the stream, without keeping anything.
         let max = cfg.max_object_size() as usize;
         let mut body = body;
         let mut buf = bytes::BytesMut::new();
@@ -1386,7 +1385,7 @@ impl Pending {
                 None => break,
                 Some(Ok(frame)) => {
                     let Ok(data) = frame.into_data() else {
-                        continue; // trailers : ignorés, comme ailleurs
+                        continue; // trailers: ignored, as elsewhere
                     };
                     buf.extend_from_slice(&data);
                     if buf.len() > max {
@@ -1420,8 +1419,8 @@ impl Pending {
                 }
                 Some(Err(e)) => {
                     annotate(&mut parts.headers, cfg.debug, "backend body interrupted");
-                    // Corps interrompu : rien n'est gardé ; le client reçoit
-                    // ce qui était arrivé, puis l'erreur, comme sans cache.
+                    // Body interrupted: nothing is kept; the client receives
+                    // what had arrived, then the error, as without cache.
                     let head = buf.freeze();
                     let stream = futures_util::StreamExt::chain(
                         futures_util::stream::once(async move {
@@ -1439,9 +1438,8 @@ impl Pending {
             }
         }
         let bytes = buf.freeze();
-        // Le corps est maintenant entier : la copie gardée a une taille
-        // fixe, l'encodage en flux de la réponse d'origine ne s'applique
-        // plus.
+        // The body is now complete: the kept copy has a fixed size,
+        // the original response's streaming encoding no longer applies.
         parts.headers.remove(header::TRANSFER_ENCODING);
         let now = Instant::now();
         let fresh = fresh.unwrap_or(Duration::ZERO);
@@ -1460,8 +1458,8 @@ impl Pending {
                 (n, v)
             })
             .collect();
-        // Un cookie posé par le backend n'est destiné qu'à ce client-ci : il
-        // part avec cette réponse, jamais avec la copie gardée.
+        // A cookie set by the backend is intended only for this client:
+        // it goes with this response, never with the kept copy.
         let mut stored_headers = parts.headers.clone();
         stored_headers.remove(header::SET_COOKIE);
         let entry = Arc::new(Cached {

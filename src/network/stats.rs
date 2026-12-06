@@ -221,9 +221,9 @@ pub async fn spawn_stats_socket(
         let stats = stats.clone();
         let counter = counter.clone();
         tokio::spawn(async move {
-            // Une commande d'administration peut précéder (une ligne,
-            // envoyée par `proxyauth antibot …`) ; sans rien reçu dans les
-            // 150 ms, c'est `proxyauth stats`, qui n'envoie rien.
+            // An admin command may precede (one line, sent by
+            // `proxyauth antibot …`); if nothing is received within
+            // 150 ms, it's `proxyauth stats`, which sends nothing.
             use tokio::io::AsyncReadExt;
             let mut buf = [0u8; 256];
             let n =

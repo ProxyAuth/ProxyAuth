@@ -17,19 +17,18 @@ use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use blake3;
-use chrono::{DateTime, Duration, TimeZone, Utc};
-use chrono_tz::Tz;
 use futures_util::FutureExt;
 use futures_util::future::{LocalBoxFuture, ready};
-use hex;
-use ipnet::IpNet;
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
+
+use crate::network::ipnet::IpNet;
 use rand::seq::IndexedRandom;
 use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
-use subtle::ConstantTimeEq;
+
+use crate::totp::{Algorithm, TOTP};
 use time::OffsetDateTime;
-use totp_rs::{Algorithm, TOTP};
 use tracing::{error, info, warn};
 
 pub enum EitherAuth {
@@ -261,9 +260,7 @@ pub async fn check_login_credentials<'a>(
             return LoginResult::Denied("Missing TOTP secret");
         };
 
-        let Some(decoded_secret) =
-            base32::decode(base32::Alphabet::Rfc4648 { padding: false }, totp_key)
-        else {
+        let Some(decoded_secret) = crate::encoders::base32::decode_base32_opt(totp_key) else {
             warn!(
                 "Invalid base32 TOTP secret for user {}",
                 matched_user.username
@@ -273,16 +270,22 @@ pub async fn check_login_credentials<'a>(
 
         let totp =
             TOTP::new(Algorithm::SHA512, 6, 0, 30, decoded_secret).expect("TOTP creation failed");
-        let now = SystemTime::now()
+        let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let generated_code = totp.generate(now);
+        let generated_code = totp.generate_from_seconds(now_secs);
 
         // SECURITY: constant-time comparison — see the identical
         // comment at /auth's own original TOTP check for why a plain
         // `!=` here would leak timing information.
-        if !bool::from(generated_code.as_bytes().ct_eq(totp_code.as_bytes())) {
+        if !generated_code.len() == totp_code.len() && {
+            let mut result = 0u8;
+            for i in 0..generated_code.len() {
+                result |= generated_code.as_bytes()[i] ^ totp_code.as_bytes()[i];
+            }
+            result == 0
+        } {
             warn!("Invalid TOTP code for user {}", matched_user.username);
             return LoginResult::Denied("Invalid TOTP code");
         }
@@ -324,7 +327,7 @@ pub fn establish_session(
     // behind an `Arc` throughout this codebase, never copied).
     let expiry = get_expiry_with_timezone(config.clone(), None);
     let id_token = generate_random_string(48);
-    let expiry_ts = expiry.with_timezone(&Utc).timestamp().to_string();
+    let expiry_ts = expiry.as_second().to_string();
 
     // Digest, obfuscation pass and sealing are all inside `issue_token`
     // now; `config.fast` still selects whether the pass runs, it is just
@@ -348,10 +351,7 @@ pub fn establish_session(
     };
 
     let session_max_age = max_age_session_cookie.min(config.token_expiry_seconds);
-    let seconds = expiry
-        .signed_duration_since(Utc::now())
-        .num_seconds()
-        .max(0) as u64;
+    let seconds = (expiry - Timestamp::now()).as_secs_f64().max(0.0) as u64;
     let max_age = crate::hyper_web::cookie::time::Duration::seconds(
         seconds.min(session_max_age as u64) as i64,
     );
@@ -376,7 +376,7 @@ pub fn generate_random_string(len: usize) -> String {
         .map(|_| *charset.choose(&mut rng).unwrap())
         .collect();
 
-    let now = Utc::now().timestamp() as u64;
+    let now = Timestamp::now().as_second() as u64;
     let shift: u8 = (now ^ (now >> 3) ^ (now << 1)).wrapping_rem(97) as u8;
 
     let random_char: Vec<u8> = base
@@ -393,7 +393,7 @@ pub fn generate_random_string(len: usize) -> String {
 
     let hash = blake3::hash(&full_input);
 
-    hex::encode(hash.as_bytes())
+    crate::encoders::hex::encode_hex(hash.as_bytes())
 }
 
 // SECURITY/RELIABILITY: previously `.expect("Invalid timezone in config")`.
@@ -405,53 +405,43 @@ pub fn generate_random_string(len: usize) -> String {
 // clean 500 every time, forever, until the config is fixed. Falling back to
 // UTC (and logging loudly) keeps the service usable and makes the
 // misconfiguration visible in logs instead of as a silent total outage.
-pub(crate) fn resolve_timezone(config: &AppConfig) -> Tz {
-    config.timezone.parse().unwrap_or_else(|_| {
+pub(crate) fn resolve_timezone(config: &AppConfig) -> TimeZone {
+    TimeZone::get(&config.timezone).unwrap_or_else(|_| {
         error!(
             "Invalid timezone {:?} in config.json -- falling back to UTC. Fix the `timezone` field to a valid IANA name (e.g. Europe/Paris, UTC).",
                config.timezone
         );
-        Tz::UTC
+        TimeZone::UTC
     })
 }
 
 pub fn get_expiry_with_timezone(
     config: Arc<AppConfig>,
     optional_timestamp: Option<i64>,
-) -> DateTime<Tz> {
-    let tz: Tz = resolve_timezone(&config);
+) -> Timestamp {
+    let _tz: TimeZone = resolve_timezone(&config);
 
-    let utc_now = optional_timestamp
-        .map(|ts| {
-            Utc.timestamp_opt(ts, 0)
-                .single()
-                .expect("Invalid timestamp")
-        })
-        .unwrap_or_else(Utc::now);
+    let utc_now: Timestamp = optional_timestamp
+        .map(|ts| Timestamp::from_second(ts).expect("Invalid timestamp"))
+        .unwrap_or_else(Timestamp::now);
 
-    let utc_expiry = utc_now + Duration::seconds(config.token_expiry_seconds);
-    utc_expiry.with_timezone(&tz)
+    utc_now + SignedDuration::new(config.token_expiry_seconds, 0)
 }
 
 pub fn get_expiry_with_timezone_format(
     config: Arc<AppConfig>,
     optional_timestamp: Option<i64>,
 ) -> String {
-    let tz: Tz = resolve_timezone(&config);
+    let tz: TimeZone = resolve_timezone(&config);
 
-    let utc_now = optional_timestamp
-        .map(|ts| {
-            Utc.timestamp_opt(ts, 0)
-                .single()
-                .expect("Invalid timestamp")
-        })
-        .unwrap_or_else(Utc::now);
+    let utc_now: Timestamp = optional_timestamp
+        .map(|ts| Timestamp::from_second(ts).expect("Invalid timestamp"))
+        .unwrap_or_else(Timestamp::now);
 
-    let utc_expiry = utc_now + Duration::seconds(config.token_expiry_seconds);
+    let utc_expiry = utc_now + SignedDuration::new(config.token_expiry_seconds, 0);
 
-    let local_expiry: DateTime<Tz> = utc_expiry.with_timezone(&tz);
-
-    local_expiry.format("%Y-%m-%d %H:%M:%S %:z").to_string()
+    let local_expiry = utc_expiry.to_zoned_datetime(tz);
+    local_expiry.strftime("%Y-%m-%d %H:%M:%S %:z").to_string()
 }
 
 pub async fn auth_options(req: HttpRequest, data: web::Data<AppState>) -> impl Responder {
@@ -567,7 +557,7 @@ pub async fn existing_session_response(
             Some(resp.finish())
         }
         Ok(_) => {
-            // time_expire == 0 : session expirée côté serveur
+            // time_expire == 0: session expired on the server side
             warn!("[{}] session token expired, notifying user", ip);
             Some(
                 render_error_page(req, data.clone(), "Session expired, please re-authenticate")
@@ -575,7 +565,7 @@ pub async fn existing_session_response(
             )
         }
         Err(e) => {
-            // Token invalide ou révoqué
+            // Invalid or revoked token
             warn!("[{}] session token invalid ({}), notifying user", ip, e);
             Some(
                 render_error_page(
@@ -785,28 +775,33 @@ pub async fn auth(
                 }
             };
 
-            let decoded_secret =
-                match base32::decode(base32::Alphabet::Rfc4648 { padding: false }, totp_key) {
-                    Some(bytes) => bytes,
-                    None => {
-                        warn!("Invalid base32 TOTP secret for user {}", user.username);
-                        return render_error_page(&req, data.clone(), "Internal TOTP error").await;
-                    }
-                };
+            let decoded_secret = match crate::encoders::base32::decode_base32_opt(totp_key) {
+                Some(bytes) => bytes,
+                None => {
+                    warn!("Invalid base32 TOTP secret for user {}", user.username);
+                    return render_error_page(&req, data.clone(), "Internal TOTP error").await;
+                }
+            };
 
             let totp = TOTP::new(Algorithm::SHA512, 6, 0, 30, decoded_secret)
                 .expect("TOTP creation failed");
 
-            let now = SystemTime::now()
+            let now_secs = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_secs();
-            let generated_code = totp.generate(now);
+            let generated_code = totp.generate_from_seconds(now_secs);
 
             // SECURITY: constant-time comparison — a plain `!=` on the
             // 6-digit code leaks timing information about how many
             // leading digits matched.
-            if !bool::from(generated_code.as_bytes().ct_eq(totp_code.as_bytes())) {
+            if !generated_code.len() == totp_code.len() && {
+                let mut result = 0u8;
+                for i in 0..generated_code.len() {
+                    result |= generated_code.as_bytes()[i] ^ totp_code.as_bytes()[i];
+                }
+                result == 0
+            } {
                 warn!("Invalid TOTP code for user {}", user.username);
                 return render_error_page(&req, data.clone(), "Invalid TOTP code").await;
             }
@@ -881,7 +876,7 @@ pub async fn auth(
 
         let id_token = generate_random_string(48);
 
-        let expiry_ts = expiry.with_timezone(&Utc).timestamp().to_string();
+        let expiry_ts = expiry.as_second().to_string();
         let expires_at_str = get_expiry_with_timezone_format(data.config.clone(), None);
 
         // `config.fast` still selects whether the obfuscation pass runs;
@@ -915,15 +910,14 @@ pub async fn auth(
             // Never longer than the token. This was `.clamp(60, max)`,
             // which panics — and fails every login — as soon as the
             // cookie or token lifetime is configured under 60 seconds.
-            let seconds = expiry
-                .signed_duration_since(Utc::now())
-                .num_seconds()
-                .max(0)
-                .min(session_max_age);
+            let seconds = (expiry - Timestamp::now())
+                .as_secs_f64()
+                .max(0.0)
+                .min(session_max_age as f64) as u64;
 
-            let cookie_expiry = Utc::now() + Duration::seconds(seconds);
+            let cookie_expiry = Timestamp::now() + SignedDuration::new(seconds as i64, 0);
             let cookie_expiry_time =
-                OffsetDateTime::from_unix_timestamp(cookie_expiry.timestamp()).unwrap();
+                OffsetDateTime::from_unix_timestamp(cookie_expiry.as_second()).unwrap();
 
             if req.cookie("session_token").is_some() {
                 let expired_cookie = Cookie::build(("session_token", ""))

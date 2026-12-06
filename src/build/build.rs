@@ -1,8 +1,8 @@
 use blake3;
-// rand 0.10 : `RngCore` s'appelle `Rng`, et l'ancien `Rng` (les méthodes
-// de commodité) s'appelle `RngExt`. `ChaCha8Rng` vient de `rand` via la
-// feature `chacha`, ce qui évite de retirer un second `rand_core` dans
-// le graphe de dépendances.
+// rand 0.10: `RngCore` is called `Rng`, and the old `Rng` (convenience
+// methods) is called `RngExt`. `ChaCha8Rng` comes from `rand` via the
+// `chacha` feature, which avoids pulling in a second `rand_core` into
+// the dependency graph.
 use rand::rngs::ChaCha8Rng;
 use rand::seq::SliceRandom;
 use rand::{Rng, RngExt, SeedableRng};
@@ -55,6 +55,9 @@ pub fn build_secret_hex(len: usize) -> String {
 }
 
 fn main() {
+    // Force single-threaded test execution for deterministic results.
+    println!("cargo:rustc-env=RUST_TEST_THREADS=1");
+
     let version = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION not set");
 
     if is_yanked_version(&version) {
@@ -64,8 +67,8 @@ fn main() {
         println!("cargo:warning=Version {} is allowed to build", version);
     }
 
-    // `thread_rng()` est renommé `rng()`. `gen_range` est renommé
-    // `random_range` et vit sur `RngExt` ; `next_u64` vit sur `Rng`.
+    // `thread_rng()` was renamed to `rng()`. `gen_range` was renamed to
+    // `random_range` and lives on `RngExt`; `next_u64` lives on `Rng`.
     let mut rng = rand::rng();
     let build_rand = rng.random_range(1..999_999_999);
     let mut rngr = rand::rng();

@@ -1,10 +1,10 @@
+use crate::encoders::compat::{b64_decode as B64_decode, b64_encode as B64_encode};
 use crate::hyper_web::HttpRequest;
 use crate::hyper_web::HttpResponseBuilder;
 use crate::hyper_web::http::{
     StatusCode,
     header::{CONTENT_TYPE as CONTENT_TYPE_H, HeaderValue as HeaderValueH},
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use blake3;
 use bytes::Bytes;
 use dashmap::DashMap;
@@ -15,7 +15,7 @@ use once_cell::sync::Lazy;
 use std::io::{Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use subtle::ConstantTimeEq;
+
 use time::{Duration, OffsetDateTime};
 use tokio::time::{MissedTickBehavior, interval};
 
@@ -215,7 +215,7 @@ pub fn validate_csrf_token(
         }
     }
 
-    // Accès aux headers par &str (historique : évitait le conflit http 0.2 vs 1.x du temps d.actix)
+    // Access headers via &str (historical: avoided the http 0.2 vs 1.x conflict from the actix era)
     let content_type = req
         .headers()
         .get("content-type")
@@ -274,9 +274,9 @@ pub fn make_csrf_token(secret: &str) -> String {
 
     format!(
         "{}.{}.{}",
-        B64.encode(&nonce),
-        B64.encode(exp_b),
-        B64.encode(sig.as_bytes())
+        B64_encode(&nonce),
+        B64_encode(&exp_b),
+        B64_encode(sig.as_bytes())
     )
 }
 
@@ -286,15 +286,15 @@ pub fn verify_csrf_token(secret: &str, token: &str) -> bool {
     let e_b64 = it.next().unwrap_or("");
     let s_b64 = it.next().unwrap_or("");
 
-    let nonce = match B64.decode(n_b64) {
+    let nonce = match B64_decode(n_b64) {
         Ok(v) => v,
         Err(_) => return false,
     };
-    let exp_b = match B64.decode(e_b64) {
+    let exp_b = match B64_decode(e_b64) {
         Ok(v) => v,
         Err(_) => return false,
     };
-    let sig_b = match B64.decode(s_b64) {
+    let sig_b = match B64_decode(s_b64) {
         Ok(v) => v,
         Err(_) => return false,
     };
@@ -314,7 +314,13 @@ pub fn verify_csrf_token(secret: &str, token: &str) -> bool {
     let key = blake3::hash(secret.as_bytes());
     let expected = blake3::keyed_hash(key.as_bytes(), &payload);
 
-    if !bool::from(expected.as_bytes().ct_eq(&sig_b)) {
+    if expected.as_bytes().len() != sig_b.len() || {
+        let mut result = 0u8;
+        for i in 0..expected.as_bytes().len() {
+            result |= expected.as_bytes()[i] ^ sig_b[i];
+        }
+        result != 0
+    } {
         return false;
     }
 
@@ -325,7 +331,7 @@ fn get_form_param(body_utf8: &str, name: &str) -> Option<String> {
     for pair in body_utf8.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
             if k == name {
-                return Some(urlencoding::decode(v).ok()?.into_owned());
+                return Some(crate::encoders::urlencoding::decode_url(v));
             }
         }
     }
@@ -340,7 +346,7 @@ pub fn inject_csrf_token(
     const P1: &[u8] = b"{{ csrf_token }}";
     const P2: &[u8] = b"{{csrf_token}}";
 
-    // Utiliser &str pour accéder au HeaderMap hyper — évite le conflit CONTENT_TYPE
+    // Use &str to access the hyper HeaderMap — avoids the CONTENT_TYPE conflict
     let ct = headers
         .get("content-type")
         .and_then(|v| v.to_str().ok())

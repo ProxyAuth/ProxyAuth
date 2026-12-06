@@ -1,4 +1,3 @@
-use chrono::Utc;
 use proxyauth::AppConfig;
 use proxyauth::config::config::RegexCond;
 use proxyauth::hyper_web::http::StatusCode;
@@ -496,8 +495,8 @@ mod tests {
     /// carries nothing readable.
     #[tokio::test]
     async fn issued_tokens_are_opaque_and_url_safe() {
-        let expiry = (chrono::Utc::now() + chrono::Duration::seconds(600))
-            .timestamp()
+        let expiry = (jiff::Timestamp::now() + jiff::SignedDuration::new(600, 0))
+            .as_second()
             .to_string();
 
         // The vault is initialised for the whole binary by the `#[ctor]`
@@ -599,9 +598,7 @@ mod more_unit_tests {
 
     #[test]
     fn check_date_token_accepts_future_iso_in_tz() {
-        let exp = (Utc::now() + chrono::Duration::minutes(10))
-            .format("%Y-%m-%dT%H:%M:%SZ")
-            .to_string();
+        let exp = (jiff::Timestamp::now() + jiff::SignedDuration::new(600, 0)).to_string();
         let res = check_date_token(&exp, "alice", "127.0.0.1", "UTC");
         assert!(res.is_ok());
         assert!(res.unwrap() > 0);
@@ -609,8 +606,8 @@ mod more_unit_tests {
 
     #[test]
     fn check_date_token_accepts_future_epoch() {
-        let exp_epoch = (Utc::now() + chrono::Duration::minutes(5))
-            .timestamp()
+        let exp_epoch = (jiff::Timestamp::now() + jiff::SignedDuration::new(300, 0))
+            .as_second()
             .to_string();
         let res = check_date_token(&exp_epoch, "bob", "127.0.0.1", "UTC");
         assert!(res.is_ok());
@@ -618,17 +615,14 @@ mod more_unit_tests {
 
     #[test]
     fn check_date_token_rejects_expired() {
-        let past = (Utc::now() - chrono::Duration::minutes(1))
-            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let past = (jiff::Timestamp::now() - jiff::SignedDuration::new(60, 0)).to_string();
         let res = check_date_token(&past, "carol", "127.0.0.1", "UTC");
         assert!(res.is_err());
     }
 
     #[test]
     fn check_date_token_rejects_bad_timezone() {
-        let exp = (Utc::now() + chrono::Duration::minutes(2))
-            .format("%Y-%m-%dT%H:%M:%SZ")
-            .to_string();
+        let exp = (jiff::Timestamp::now() + jiff::SignedDuration::new(120, 0)).to_string();
         let res = check_date_token(&exp, "dave", "127.0.0.1", "Not/AZone");
         assert!(res.is_err());
     }
@@ -651,7 +645,12 @@ mod more_unit_tests {
         let _e: i64 = get_build_epochdate();
 
         let dt = get_build_datetime();
-        assert_eq!(dt.timestamp(), get_build_epochdate());
+        // get_build_datetime clamps to jiff's valid range
+        let epoch = get_build_epochdate();
+        assert!(dt.as_second() <= 253_402_207_200);
+        if epoch <= 253_402_207_200 {
+            assert_eq!(dt.as_second(), epoch);
+        }
     }
 
     // ---------------- apply_filters_regex_allow_only ----------------
@@ -708,7 +707,6 @@ mod more_unit_tests {
 
 #[cfg(test)]
 mod validate_token_path_tests {
-    use chrono::Utc;
     use dashmap::DashMap;
     use proxyauth::hyper_web::web;
     use std::sync::Arc;
@@ -769,8 +767,8 @@ mod validate_token_path_tests {
     }
 
     fn expiry_in(seconds: i64) -> String {
-        (Utc::now() + chrono::Duration::seconds(seconds))
-            .timestamp()
+        (jiff::Timestamp::now() + jiff::SignedDuration::new(seconds, 0))
+            .as_second()
             .to_string()
     }
 

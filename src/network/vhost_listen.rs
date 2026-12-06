@@ -1,26 +1,24 @@
-//! Port d'écoute et protocole HTTP choisis par vhost.
+//! Listen port and HTTP protocol chosen per vhost.
 //!
 //! ```yaml
 //! vhosts:
 //!   - vhost: ["api.example.com"]
-//!     port: 8443        # défaut : `port` de config.json
-//!     protocol: h2      # h1 | h2 | auto (défaut : auto)
+//!     port: 8443        # default: `port` from config.json
+//!     protocol: h2      # h1 | h2 | auto (default: auto)
 //!     routes: [...]
 //! ```
 //!
-//! * **Port** — ProxyAuth ouvre un socket par port distinct (port de
-//!   `config.json` + chaque `port` de vhost), sur chacune des adresses
-//!   `host` de `config.json`. Un vhost n'est servi **que** sur son port :
-//!   la même requête arrivant sur un autre port reçoit
-//!   `421 Misdirected Request`, et un port dédié ne sert que les vhosts
-//!   qui l'ont déclaré. Sans `port`, un vhost reste sur le port par
-//!   défaut, comme avant.
-//! * **Protocole** — en TLS, l'ALPN proposé au client dépend du nom SNI :
-//!   `h1` n'annonce que `http/1.1`, `h2` que `h2`, `auto` les deux. En
-//!   clair (sans TLS), un port dont tous les vhosts imposent le même
-//!   protocole n'accepte que celui-là. Dans tous les cas, une requête
-//!   arrivée dans le mauvais protocole reçoit
-//!   `505 HTTP Version Not Supported`.
+//! * **Port** — ProxyAuth opens one socket per distinct port (the
+//!   `config.json` port + each vhost `port`), on each `host` address from
+//!   `config.json`. A vhost is served **only** on its port: the same
+//!   request arriving on another port gets `421 Misdirected Request`, and
+//!   a dedicated port serves only the vhosts that declared it. Without
+//!   `port`, a vhost stays on the default port, as before.
+//! * **Protocol** — over TLS, the ALPN offered to the client depends on
+//!   the SNI name: `h1` advertises only `http/1.1`, `h2` only `h2`,
+//!   `auto` both. In plain (no TLS), a port where all vhosts impose the
+//!   same protocol accepts only that one. In all cases, a request arriving
+//!   with the wrong protocol gets `505 HTTP Version Not Supported`.
 
 use crate::AppState;
 use crate::config::config::RouteRule;
@@ -33,19 +31,19 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use tracing::warn;
 
-/// Protocole HTTP servi pour un vhost.
+/// HTTP protocol served for a vhost.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum HttpProtocol {
-    /// HTTP/1.1 et HTTP/2 (négocié).
+    /// HTTP/1.1 and HTTP/2 (negotiated).
     #[default]
     Auto,
-    /// HTTP/1.1 uniquement.
+    /// HTTP/1.1 only.
     #[serde(alias = "http1", alias = "http/1.1", alias = "h1.1")]
     H1,
-    /// HTTP/2 uniquement.
+    /// HTTP/2 only.
     #[serde(alias = "http2", alias = "http/2")]
     H2,
 }
@@ -76,30 +74,30 @@ impl HttpProtocol {
     }
 }
 
-/// Port effectif d'une route.
+/// Effective port of a route.
 pub fn route_port(rule: &RouteRule, default_port: u16) -> u16 {
     rule.port.unwrap_or(default_port)
 }
 
-/// Protocole effectif d'une route.
+/// Effective protocol of a route.
 pub fn route_protocol(rule: &RouteRule) -> HttpProtocol {
     rule.protocol.unwrap_or_default()
 }
 
-/// Plan d'écoute calculé à partir de `routes.yml` et `config.json`.
+/// Listen plan computed from `routes.yml` and `config.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListenPlan {
-    /// Ports à ouvrir, port par défaut en premier.
+    /// Ports to open, default port first.
     pub ports: Vec<u16>,
-    /// Protocole imposé au niveau connexion, par port (TLS exclu : là,
-    /// c'est l'ALPN par SNI qui décide).
+    /// Protocol imposed at the connection level, per port (TLS excluded:
+    /// there, ALPN per SNI decides).
     pub conn_protocol: BTreeMap<u16, ConnProtocol>,
 }
 
 impl ListenPlan {
     pub fn build(routes: &[RouteRule], default_port: u16) -> Self {
-        // Hôte (normalisé) → (port, protocole) ; le premier qui le
-        // déclare l'emporte, les incohérences sont signalées.
+        // Host (normalized) → (port, protocol); the first to declare it
+        // wins, inconsistencies are reported.
         let mut seen: BTreeMap<String, (u16, HttpProtocol, String)> = BTreeMap::new();
         for r in routes {
             if r.vhost.is_empty() {
@@ -143,7 +141,7 @@ impl ListenPlan {
                 .filter(|(p, _, _)| *p == port)
                 .map(|(_, pr, _)| *pr)
                 .collect();
-            // Le port par défaut sert aussi les routes sans vhost, en auto.
+            // The default port also serves routes without vhost, in auto.
             if port == default_port && routes.iter().any(|r| r.vhost.is_empty()) {
                 protos.insert(HttpProtocol::Auto);
             }
@@ -162,8 +160,8 @@ impl ListenPlan {
     }
 }
 
-/// Protocole d'un nom SNI (TLS), même résolution que le routage :
-/// nom exact d'abord, puis joker `*.domaine`.
+/// Protocol for an SNI name (TLS), same resolution as routing:
+/// exact name first, then wildcard `*.domain`.
 pub fn protocol_for_sni(routes: &[RouteRule], sni: Option<&str>) -> HttpProtocol {
     let Some(sni) = sni else {
         return HttpProtocol::Auto;
@@ -182,7 +180,7 @@ pub fn protocol_for_sni(routes: &[RouteRule], sni: Option<&str>) -> HttpProtocol
     rule.map(route_protocol).unwrap_or_default()
 }
 
-/// Garde de port et de protocole, à enregistrer avec `App::wrap`.
+/// Port and protocol guard, to register with `App::wrap`.
 pub struct VhostListenGuard {
     pub state: web::Data<AppState>,
 }
@@ -194,12 +192,12 @@ impl Middleware for VhostListenGuard {
         let host = request_host(req.request());
         let route = find_vhost_route(host.as_deref(), &self.state.routes.routes);
 
-        // Port attendu pour ce Host : celui de son vhost, sinon le défaut.
+        // Expected port for this Host: its vhost's, otherwise the default.
         let expected = route
             .map(|r| route_port(r, default_port))
             .unwrap_or(default_port);
-        // Le défi ACME HTTP-01 (port 80, écouteur séparé) n'est pas concerné ;
-        // `local_port` absent = requête de test.
+        // The ACME HTTP-01 challenge (port 80, separate listener) is not
+        // concerned; `local_port` absent = test request.
         if let Some(lp) = local_port {
             if lp != expected && !is_acme_challenge(req.path()) {
                 let res =

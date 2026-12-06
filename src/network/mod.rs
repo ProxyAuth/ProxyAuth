@@ -23,6 +23,7 @@ pub mod error;
 pub mod fdlimit;
 pub mod fs_cache;
 pub mod ipblocklist;
+pub mod ipnet;
 pub mod loadbalancing;
 pub mod proxy;
 pub mod ratelimit;

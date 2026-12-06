@@ -1,6 +1,6 @@
-//! Limiteur de débit par clé — remplace `actix-governor` avec la même
-//! API (`GovernorConfigBuilder`, `Governor::new`, `KeyExtractor`) et les
-//! mêmes réponses, posé directement sur le crate `governor`.
+//! Per-key rate limiter — replaces `actix-governor` with the same
+//! API (`GovernorConfigBuilder`, `Governor::new`, `KeyExtractor`) and the
+//! same responses, built directly on the `governor` crate.
 
 pub use ::governor;
 
@@ -21,7 +21,7 @@ use std::time::Duration;
 
 type Limiter<K> = RateLimiter<K, DefaultKeyedStateStore<K>, DefaultClock, StateInformationMiddleware>;
 
-// ─── Extraction de clé ───────────────────────────────────────────────
+// ─── Key extraction ──────────────────────────────────────────────────
 
 pub trait KeyExtractor: Clone + 'static {
     type Key: Clone + Hash + Eq + Send + Sync + 'static;
@@ -47,7 +47,7 @@ pub trait KeyExtractor: Clone + 'static {
     }
 }
 
-/// Clé = IP du pair TCP (défaut d'actix-governor).
+/// Key = TCP peer IP (actix-governor's default).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PeerIpKeyExtractor;
 
@@ -62,7 +62,7 @@ impl KeyExtractor for PeerIpKeyExtractor {
     }
 }
 
-/// Erreur d'extraction minimale : un message et un statut (500 par défaut).
+/// Minimal extraction error: a message and a status (500 by default).
 pub struct SimpleKeyExtractionError<T: fmt::Display + fmt::Debug> {
     body: T,
     status: StatusCode,
@@ -109,7 +109,7 @@ impl<T: fmt::Display + fmt::Debug> ResponseError for SimpleKeyExtractionError<T>
     }
 }
 
-// ─── Configuration ───────────────────────────────────────────────────
+// ─── Configuration ──────────────────────────────────────────────────
 
 pub struct GovernorConfigBuilder<K: KeyExtractor> {
     period: Duration,
@@ -159,13 +159,13 @@ impl<K: KeyExtractor> GovernorConfigBuilder<K> {
         }
     }
 
-    /// Ajoute les en-têtes `x-ratelimit-*` aux réponses.
+    /// Adds the `x-ratelimit-*` headers to the responses.
     pub fn use_headers(&mut self) -> &mut Self {
         self.use_headers = true;
         self
     }
 
-    /// `None` si `burst_size` ou `period` vaut zéro (comme actix-governor).
+    /// `None` if `burst_size` or `period` is zero (like actix-governor).
     pub fn finish(&mut self) -> Option<GovernorConfig<K>> {
         let burst = NonZeroU32::new(self.burst_size)?;
         if self.period.is_zero() {
@@ -184,8 +184,8 @@ impl<K: KeyExtractor> GovernorConfigBuilder<K> {
     }
 }
 
-/// Purge périodique des clés inactives : sans elle, chaque IP/utilisateur
-/// jamais revu garderait son état en mémoire indéfiniment.
+/// Periodic purge of inactive keys: without it, every IP/user never
+/// seen again would keep its state in memory indefinitely.
 fn spawn_cleanup<K: Clone + Hash + Eq + Send + Sync + 'static>(limiter: &Arc<Limiter<K>>) {
     let weak = Arc::downgrade(limiter);
     let task = async move {
@@ -223,8 +223,8 @@ impl<K: KeyExtractor> Clone for GovernorConfig<K> {
 
 // ─── Middleware ──────────────────────────────────────────────────────
 
-/// Middleware de route ; toutes les instances créées depuis la même
-/// configuration partagent le même compteur.
+/// Route middleware; all instances created from the same configuration
+/// share the same counter.
 pub struct Governor<K: KeyExtractor> {
     config: GovernorConfig<K>,
 }

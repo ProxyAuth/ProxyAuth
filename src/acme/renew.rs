@@ -35,8 +35,8 @@ use tracing::info;
 /// exactly that hostname. Writes the new certificate chain and private
 /// key to `cert_path`/`key_path` on success. On any failure, nothing
 /// is written — whatever certificate was already at those paths is
-/// untouched and keeps being served, exactly as required ("le
-/// certificat actuellement valide doit rester utilisé").
+/// untouched and keeps being served, exactly as required ("the
+/// currently valid certificate must keep being used").
 ///
 /// The in-RAM HTTP-01 challenge response is always cleaned up before
 /// this returns, success or failure — via a guard, not a
@@ -56,10 +56,11 @@ pub fn needs_dns01(names: &[String]) -> bool {
 /// API across 0.8.x point releases can't silently change what gets
 /// printed to an operator who is about to paste it into a DNS zone.
 fn dns01_txt_value(key_auth: &str) -> String {
-    use base64::Engine;
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(key_auth.as_bytes());
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
+    use crate::encoders::compat::b64_encode as url_safe_encode;
+
+    let digest_hash = ring::digest::digest(&ring::digest::SHA256, key_auth.as_bytes());
+    let digest = digest_hash.as_ref();
+    url_safe_encode(&digest)
 }
 
 pub async fn renew_certificate(

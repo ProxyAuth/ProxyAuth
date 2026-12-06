@@ -17,7 +17,10 @@ pub mod adm;
 pub mod build;
 pub mod cli;
 pub mod config;
+pub mod crypto;
 pub mod databases;
+pub mod encoders;
+
 pub mod hyper_web;
 pub mod keystore;
 pub mod network;
@@ -27,6 +30,7 @@ pub mod revoke;
 pub mod smtp;
 pub mod stats;
 pub mod token;
+pub mod totp;
 
 /// Mirrors `main.rs`'s own `VERSION`/`ID` consts — needed here too
 /// since `network::proxy` (used for `{{ proxyauth_version }}`/

@@ -38,7 +38,6 @@
 
 use crate::config::config::{DatabaseConfig, EmailEntry, User};
 use crate::databases::cache;
-use chrono::NaiveDateTime;
 use diesel::connection::SimpleConnection;
 use diesel::mysql::MysqlConnection;
 use diesel::pg::PgConnection;
@@ -46,6 +45,7 @@ use diesel::sql_types::{BigInt, Nullable, Text, Timestamp};
 use diesel::{Connection, OptionalExtension, QueryableByName, RunQueryDsl, sql_query};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
+use time::{PrimitiveDateTime, UtcOffset};
 
 pub enum DbConnection {
     Postgres(PgConnection),
@@ -1384,7 +1384,11 @@ pub fn load_user_by_username(
 /// definition outlives any particular member).
 /// Returns the number of rows actually deleted.
 pub fn purge_deleted_users(conn: &mut DbConnection, retention_secs: i64) -> Result<u64, String> {
-    let cutoff = chrono::Utc::now().naive_utc() - chrono::Duration::seconds(retention_secs);
+    let cutoff: PrimitiveDateTime = {
+        let now = time::OffsetDateTime::now_utc().to_offset(UtcOffset::UTC);
+        let base = PrimitiveDateTime::new(now.date(), now.time());
+        base - time::Duration::seconds(retention_secs)
+    };
     match conn {
         DbConnection::Postgres(c) => {
             sql_query("DELETE FROM users WHERE deleted = TRUE AND modified_at < $1")
@@ -1409,7 +1413,11 @@ pub fn purge_deleted_users(conn: &mut DbConnection, retention_secs: i64) -> Resu
 /// few more entries here too; harmless, just something to keep in mind
 /// when reading row counts.
 pub fn purge_deletion_log(conn: &mut DbConnection, retention_secs: i64) -> Result<u64, String> {
-    let cutoff = chrono::Utc::now().naive_utc() - chrono::Duration::seconds(retention_secs);
+    let cutoff: PrimitiveDateTime = {
+        let now = time::OffsetDateTime::now_utc().to_offset(UtcOffset::UTC);
+        let base = PrimitiveDateTime::new(now.date(), now.time());
+        base - time::Duration::seconds(retention_secs)
+    };
     match conn {
         DbConnection::Postgres(c) => {
             sql_query("DELETE FROM deleted_users_log WHERE deleted_at < $1")
@@ -1461,7 +1469,7 @@ pub fn mark_user_deleted_in_config(cfg: &DatabaseConfig, username: &str) -> Resu
 /// care which one it was.
 pub fn load_recently_changed_users(
     conn: &mut DbConnection,
-    cutoff: NaiveDateTime,
+    cutoff: PrimitiveDateTime,
 ) -> Result<Vec<DbUserChange>, String> {
     let rows: Vec<DbUserChangeRow> = match conn {
         DbConnection::Postgres(c) => sql_query(
@@ -1525,7 +1533,7 @@ pub fn load_recently_changed_users(
 /// callers revoking by username handle that fine (idempotent).
 fn load_recent_deletions(
     conn: &mut DbConnection,
-    cutoff: NaiveDateTime,
+    cutoff: PrimitiveDateTime,
 ) -> Result<Vec<String>, String> {
     match conn {
         DbConnection::Postgres(c) => {
@@ -1659,7 +1667,11 @@ pub fn load_recently_changed_from_config(
     cfg: &DatabaseConfig,
     window_secs: i64,
 ) -> Vec<DbUserChange> {
-    let cutoff = chrono::Utc::now().naive_utc() - chrono::Duration::seconds(window_secs);
+    let cutoff: PrimitiveDateTime = {
+        let now = time::OffsetDateTime::now_utc().to_offset(UtcOffset::UTC);
+        let base = PrimitiveDateTime::new(now.date(), now.time());
+        base - time::Duration::seconds(window_secs)
+    };
 
     match with_connection(cfg, |conn| {
         ensure_schema(conn)?;

@@ -1,18 +1,18 @@
-//! Routage et chaîne de middlewares.
+//! Routing and middleware chain.
 //!
-//! `App` reproduit le sous-ensemble d'actix dont ProxyAuth se sert :
-//! ressources à chemin exact, une route par méthode, un service par
-//! défaut, des middlewares d'application (`wrap`) et de route
-//! (`Route::wrap`, pour les limiteurs de débit).
+//! `App` replicates the subset of actix that ProxyAuth uses:
+//! exact-path resources, one route per method, a default service,
+//! application middlewares (`wrap`) and route middlewares
+//! (`Route::wrap`, for rate limiters).
 //!
-//! Sémantique conservée d'actix :
-//! * les middlewares d'application s'exécutent dans l'ordre inverse de
-//!   leur enregistrement (le dernier `wrap` est le plus extérieur) ;
-//! * la première ressource enregistrée pour un chemin l'emporte ;
-//! * un chemin connu avec une méthode non routée répond 405 (il ne
-//!   tombe PAS dans le service par défaut) ;
-//! * le chemin est comparé après « requote » (décodage des `%XX` sauf
-//!   `%`, `/`, `+`), comme le routeur d'actix.
+//! Actix semantics preserved:
+//! * application middlewares run in reverse order of
+//!   registration (the last `wrap` is the outermost) ;
+//! * the first resource registered for a path wins ;
+//! * a known path with an unrouted method responds 405 (it does
+//!   NOT fall through to the default service) ;
+//! * the path is compared after "requote" (`%XX` decoding except
+//!   `%`, `/`, `+`), like actix's router.
 
 use super::error::Error;
 use super::extract::{FromRequest, Payload};
@@ -26,7 +26,7 @@ use std::rc::Rc;
 
 // ─── ServiceRequest / ServiceResponse ────────────────────────────────
 
-/// Requête vue par un middleware : la requête + son corps non lu.
+/// Request as seen by a middleware: the request + its unread body.
 pub struct ServiceRequest {
     req: HttpRequest,
     payload: Payload,
@@ -49,7 +49,7 @@ impl ServiceRequest {
         ServiceRequest { req, payload }
     }
 
-    /// Répond sans appeler la suite de la chaîne.
+    /// Respond without calling the rest of the chain.
     pub fn into_response(self, res: HttpResponse) -> ServiceResponse {
         ServiceResponse::new(self.req, res)
     }
@@ -114,7 +114,7 @@ pub type ServiceFuture = LocalBoxFuture<'static, Result<ServiceResponse, Error>>
 
 type ServiceFn = dyn Fn(ServiceRequest) -> ServiceFuture;
 
-/// La suite de la chaîne, appelable depuis un middleware.
+/// The rest of the chain, callable from a middleware.
 #[derive(Clone)]
 pub struct Next(Rc<ServiceFn>);
 
@@ -128,9 +128,9 @@ impl Next {
     }
 }
 
-/// Un middleware reçoit la requête et `next`, et décide quand (et si)
-/// appeler la suite. C'est l'équivalent compact du couple
-/// `Transform`/`Service` d'actix.
+/// A middleware receives the request and `next`, and decides when (and
+/// if) to call the rest. It is the compact equivalent of actix's
+/// `Transform`/`Service` pair.
 pub trait Middleware: 'static {
     fn call(&self, req: ServiceRequest, next: Next) -> ServiceFuture;
 }
@@ -141,7 +141,7 @@ fn wrap_with(mw: Rc<dyn Middleware>, inner: Next) -> Next {
 
 // ─── Handlers ────────────────────────────────────────────────────────
 
-/// Fonction asynchrone dont chaque argument est un extracteur.
+/// Async function whose each argument is an extractor.
 pub trait Handler<Args>: Clone + 'static {
     type Output;
     type Future: Future<Output = Self::Output>;
@@ -330,8 +330,8 @@ impl App {
         }
     }
 
-    /// Donnée accessible par `req.app_data::<T>()` et par l'extracteur
-    /// `web::Data<T>` (à enregistrer sous la forme `web::Data<T>`).
+    /// Data accessible via `req.app_data::<T>()` and the `web::Data<T>`
+    /// extractor (to register in the form `web::Data<T>`).
     pub fn app_data<T: 'static>(mut self, data: T) -> Self {
         self.app_data.insert(data);
         self
@@ -356,7 +356,7 @@ impl App {
         self
     }
 
-    /// Fige l'application : à faire une fois par worker.
+    /// Freezes the application: to do once per worker.
     pub fn into_service(self) -> AppService {
         let resources: Vec<BuiltResource> = self
             .resources
@@ -380,7 +380,7 @@ impl App {
 
         let router = Rc::new(Router { resources, default });
         let mut svc = Next::from_fn(move |req: ServiceRequest| router.dispatch(req));
-        // Premier enregistré = plus intérieur ; dernier = plus extérieur.
+        // First registered = innermost; last = outermost.
         for mw in self.middlewares {
             svc = wrap_with(mw, svc);
         }
@@ -417,8 +417,8 @@ impl Router {
     }
 }
 
-/// Décode les `%XX` sauf ceux qui changeraient la structure du chemin
-/// (`%`, `/`, `+`) — même règle que le `Quoter` du routeur d'actix.
+/// Decodes `%XX` except those that would change the path structure
+/// (`%`, `/`, `+`) — same rule as actix router's `Quoter`.
 pub(crate) fn requote_path(path: &str) -> std::borrow::Cow<'_, str> {
     if !path.contains('%') {
         return std::borrow::Cow::Borrowed(path);
@@ -447,7 +447,7 @@ pub(crate) fn requote_path(path: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Application figée d'un worker.
+/// Frozen application of a worker.
 #[derive(Clone)]
 pub struct AppService {
     app_data: Rc<Extensions>,
@@ -459,7 +459,7 @@ impl AppService {
         self.app_data.clone()
     }
 
-    /// Construit la `HttpRequest` liée à cette application.
+    /// Builds the `HttpRequest` tied to this application.
     #[allow(clippy::too_many_arguments)]
     pub fn make_request(
         &self,

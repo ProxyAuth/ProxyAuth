@@ -38,15 +38,14 @@
 //!    whoever intercepted it.
 
 use crate::config::config::AppState;
+use crate::encoders::compat::{b64_encode, general_purpose};
 use crate::hyper_web::{HttpRequest, HttpResponse, web};
 use crate::network::proxy::{find_vhost_route, request_host};
 use crate::proto::oidc_provider::authcode;
 use crate::proto::oidc_provider::jwt::signing_key;
 use crate::token::auth::verify_password;
-use base64::Engine;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
+
 use time::OffsetDateTime;
 
 const ID_TOKEN_TTL_SECS: i64 = 3600;
@@ -129,9 +128,16 @@ struct TokenSuccessResponse {
 /// check on secret-derived material, the same reasoning as every
 /// other credential comparison in ProxyAuth's token handling.
 fn verify_pkce(code_verifier: &str, code_challenge: &str) -> bool {
-    let hash = Sha256::digest(code_verifier.as_bytes());
-    let computed = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hash);
-    computed.as_bytes().ct_eq(code_challenge.as_bytes()).into()
+    let hash_obj = ring::digest::digest(&ring::digest::SHA256, code_verifier.as_bytes());
+    let hash = hash_obj.as_ref();
+    let computed = b64_encode(&hash);
+    computed.len() == code_challenge.len() && {
+        let mut result = 0u8;
+        for i in 0..computed.len() {
+            result |= computed.as_bytes()[i] ^ code_challenge.as_bytes()[i];
+        }
+        result == 0
+    }
 }
 
 pub async fn token_handler(
@@ -340,12 +346,10 @@ pub async fn token_handler(
 fn basic_auth_credentials(req: &HttpRequest) -> Option<(String, String)> {
     let header = req.headers().get("Authorization")?.to_str().ok()?;
     let encoded = header.strip_prefix("Basic ")?;
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .ok()?;
+    let decoded = general_purpose::standard_decode(encoded);
     let decoded = String::from_utf8(decoded).ok()?;
     let (id, secret) = decoded.split_once(':')?;
-    let id = urlencoding::decode(id).ok()?.into_owned();
-    let secret = urlencoding::decode(secret).ok()?.into_owned();
+    let id = crate::encoders::urlencoding::decode_url(id);
+    let secret = crate::encoders::urlencoding::decode_url(secret);
     Some((id, secret))
 }
