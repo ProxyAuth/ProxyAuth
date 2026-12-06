@@ -12,28 +12,33 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-mod acme;
-mod adm;
-mod build;
-mod cli;
-mod config;
-mod crypto;
-mod databases;
-mod encoders;
+// Library modules are re-used from the `proxyauth` lib crate instead of
+// being re-declared here. This compiles each module exactly once per
+// build (the lib is linked, not duplicated into the binary crate) and
+// keeps the crate-root path shape (`crate::network::...`, `crate::tls`
+// via the local mods below) unchanged for the rest of this file.
+pub use proxyauth::acme;
+pub use proxyauth::adm;
+pub use proxyauth::build;
+pub use proxyauth::cli;
+pub use proxyauth::config;
+pub use proxyauth::crypto;
+pub use proxyauth::databases;
+pub use proxyauth::encoders;
+pub use proxyauth::hyper_web;
+pub use proxyauth::keystore;
+pub use proxyauth::network;
+pub use proxyauth::proto;
+pub use proxyauth::reset;
+pub use proxyauth::revoke;
+pub use proxyauth::smtp;
+pub use proxyauth::stats;
+pub use proxyauth::token;
+pub use proxyauth::totp;
 
-#[allow(dead_code, unused_imports)]
-mod hyper_web;
-mod keystore;
+// Binary-only modules (intentionally not part of the lib crate).
 mod logs;
-mod network;
-mod proto;
-mod reset;
-mod revoke;
-mod smtp;
-mod stats;
 mod tls;
-mod token;
-mod totp;
 
 use crate::adm::registry_otp::{get_otpauth_uri, get_otpauth_uri_option, reset_otp_route};
 use crate::adm::revoke::revoke_route;
