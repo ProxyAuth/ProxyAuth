@@ -21,7 +21,7 @@
 //! 8 zero bytes. The key is the 32 bytes decoded from the 64-character
 //! hex string configured in `config.json`.
 
-use std::io::{Read, Write};
+use std::io::Read;
 
 use chacha20poly1305::ChaCha20Poly1305;
 use chacha20poly1305::aead::{Aead, KeyInit};
@@ -59,12 +59,6 @@ pub fn parse_key(hex_key: &str) -> Result<[u8; 32], ArchiveError> {
         .try_into()
         .map_err(|_| ArchiveError::BadKey("key must be 32 bytes (64 hex chars)".into()))?;
     Ok(arr)
-}
-
-fn chunk_nonce(idx: u32) -> [u8; 12] {
-    let mut n = [0u8; 12];
-    n[..4].copy_from_slice(&idx.to_le_bytes());
-    n
 }
 
 /// Reads and decrypts the archive from `reader`, importing every table
@@ -176,10 +170,11 @@ impl<'a> ChunkReader<'a> {
         self.reader.read_exact(&mut nonce)?;
         let mut ct = vec![0u8; ct_len];
         self.reader.read_exact(&mut ct)?;
-        let nonce_arr = chacha20poly1305::Nonce::from_slice(&nonce);
+        let nonce_arr = chacha20poly1305::Nonce::try_from(&nonce[..])
+            .map_err(|_| ArchiveError::BadFormat("bad nonce length".into()))?;
         let pt = self
             .cipher
-            .decrypt(nonce_arr, ct.as_slice())
+            .decrypt(&nonce_arr, ct.as_slice())
             .map_err(|e| ArchiveError::Crypto(e.to_string()))?;
         self.buf = pt;
         self.pos = 0;

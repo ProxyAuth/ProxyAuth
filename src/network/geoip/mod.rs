@@ -16,9 +16,9 @@
 //!
 //! The companion `global-ip-intelligence` project (the "ipdb" project)
 //! exports its LMDB database as a chunk-encrypted archive (magic `IPDB1`,
-//! ChaCha20-Poly1305 per 64 KiB chunk). ProxyAuth can periodically fetch
-//! that archive over HTTP, decrypt it, and rebuild a local LMDB copy via
-//! [`heed`]. Lookups then stay on disk (mmap), not in RAM.
+//! ChaCha20-Poly1305 per 64 KiB chunk). ProxyAuth periodically fetches
+//! that archive over HTTP, decrypts it, and rebuilds a local LMDB copy
+//! (via [`heed`]). Lookups then stay on disk (mmap), not in RAM.
 //!
 //! Archive layout (all integers little-endian):
 //!
@@ -69,19 +69,25 @@ impl GeoInfo {
     }
 }
 
-/// The local LMDB copy of the IPDB archive, opened once at startup.
+/// The opened local database, with its table handles resolved once.
 ///
-/// `None` until [`init`] succeeds; every lookup falls back to
-/// `GeoInfo::unknown()` when the store was never opened or the
-/// database does not exist yet (first sync not completed).
-static STORE: OnceLock<Option<heed::Env>> = OnceLock::new();
+/// Opening the LMDB environment and resolving the `prefixes_v2` /
+/// `asns` database handles happens exactly once, in [`init`]; every
+/// subsequent lookup reuses the stored handles (no per-lookup txn
+/// creation, no per-lookup `create_database` call).
+struct Store {
+    env: heed::Env,
+    prefixes: Option<heed::Database<heed::types::Bytes, heed::types::Bytes>>,
+    asns: Option<heed::Database<heed::types::Bytes, heed::types::Bytes>>,
+}
+
+static STORE: OnceLock<Option<Store>> = OnceLock::new();
 
 /// Opens (or creates) the local LMDB database at `path` and makes it
 /// available to [`lookup`]. Called once at startup when the `geoip`
 /// config section is enabled.
 pub fn init(path: &str) {
-    // SAFETY: heed's EnvOpenOptions::open is the documented, safe-in-
-    // practice entry point (it internally mmaps the environment file);
+    // SAFETY: heed's EnvOpenOptions::open is the documented entry point;
     // the unsafe wrapper only exists because heed exposes raw mmap.
     let env = unsafe {
         heed::EnvOpenOptions::new()
@@ -91,8 +97,35 @@ pub fn init(path: &str) {
     };
     match env {
         Ok(env) => {
+            // Resolve the table handles once, here, instead of on every
+            // lookup. `create_database` needs a write txn; it is idempotent
+            // (opening an existing named database returns its handle).
+            let mut wtxn = match env.write_txn() {
+                Ok(t) => t,
+                Err(e) => {
+                    warn!(path, error = %e, "GeoIP: cannot open write txn; lookups will render '-'");
+                    let _ = STORE.set(None);
+                    return;
+                }
+            };
+            let prefixes = env
+                .create_database::<heed::types::Bytes, heed::types::Bytes>(
+                    &mut wtxn,
+                    Some("prefixes_v2"),
+                )
+                .ok();
+            let asns = env
+                .create_database::<heed::types::Bytes, heed::types::Bytes>(&mut wtxn, Some("asns"))
+                .ok();
+            if let Err(e) = wtxn.commit() {
+                warn!(path, error = %e, "GeoIP: cannot commit init txn");
+            }
             info!(path, "GeoIP: local LMDB store opened");
-            let _ = STORE.set(Some(env));
+            let _ = STORE.set(Some(Store {
+                env,
+                prefixes,
+                asns,
+            }));
         }
         Err(e) => {
             warn!(path, error = %e, "GeoIP: cannot open local LMDB store; lookups will render '-'");
@@ -101,41 +134,49 @@ pub fn init(path: &str) {
     }
 }
 
-/// Returns the opened LMDB environment, if the GeoIP feature is enabled.
-fn env() -> Option<&'static heed::Env> {
+/// Returns the opened local store, if the GeoIP feature is enabled.
+fn store() -> Option<&'static Store> {
     STORE.get().and_then(|o| o.as_ref())
+}
+
+/// Returns the local LMDB environment, if opened (used by the sync
+/// task to import downloaded archives through the same environment).
+pub fn env() -> Option<&'static heed::Env> {
+    store().map(|s| &s.env)
 }
 
 /// Looks up an IP in the local database.
 ///
-/// Strategy: probe exact binary prefix keys from the most specific
-/// prefix length down to the default route (33 probes for IPv4, 129 for
-/// IPv6 — LMDB exact gets on an mmap'd B-tree, cheap). The first hit is
-/// the longest matching prefix. The ASN name is resolved through the
-/// `asns` table.
+/// Strategy: probe exact binary prefix keys `[family, prefix_len,
+/// network octets]` from the most specific prefix length down to the
+/// default route (33 probes for IPv4, 129 for IPv6 — cheap exact gets
+/// on an mmap'd B-tree). The first hit is the longest matching prefix.
+/// The ASN name is resolved through the `asns` table.
 pub fn lookup(ip: IpAddr) -> GeoInfo {
-    let Some(env) = env() else {
+    let Some(s) = store() else {
         return GeoInfo::unknown();
     };
-    let Ok(rtxn) = env.read_txn() else {
-        return GeoInfo::unknown();
-    };
+    lookup_in(s, ip)
+}
 
-    let asns = open_db::<heed::types::Bytes, heed::types::Bytes>(env, "asns");
+/// Same as [`lookup`] but against an explicit store — used by tests
+/// with a temporary database.
+fn lookup_in(s: &Store, ip: IpAddr) -> GeoInfo {
+    let Ok(rtxn) = s.env.read_txn() else {
+        return GeoInfo::unknown();
+    };
 
     let mut asn: Option<u32> = None;
     let mut country: Option<String> = None;
     let mut city: Option<String> = None;
 
     // prefixes_v2: key = [family, prefix_len, network octets].
-    let prefixes = open_db::<heed::types::Bytes, heed::types::Bytes>(env, "prefixes_v2");
-    if let Some(hit) = prefixes
-        .as_ref()
-        .and_then(|db| probe_prefix(&rtxn, db.clone(), ip))
+    if let Some(db) = &s.prefixes
+        && let Some(hit) = probe_prefix(&rtxn, db, ip)
     {
         // Value is a JSON array of records; merge the fields we need.
-        if let Ok(records) = serde_json::from_slice::<serde_json::Value>(&hit)
-            && let Some(arr) = records.as_array()
+        if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&hit)
+            && let Some(arr) = value.as_array()
         {
             for record in arr {
                 if asn.is_none() {
@@ -166,7 +207,7 @@ pub fn lookup(ip: IpAddr) -> GeoInfo {
     }
 
     let asn_name = asn
-        .and_then(|n| lookup_asn_name(&rtxn, asns.as_ref(), n))
+        .and_then(|n| lookup_asn_name(&rtxn, s.asns.as_ref(), n))
         .unwrap_or_default();
 
     GeoInfo {
@@ -191,7 +232,7 @@ fn lookup_asn_name(
     asn: u32,
 ) -> Option<String> {
     let raw = asns?.get(rtxn, &asn.to_be_bytes()).ok()??;
-    let value: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(raw).ok()?;
     let items = value.as_array().cloned().unwrap_or_else(|| vec![value]);
     items
         .iter()
@@ -200,27 +241,11 @@ fn lookup_asn_name(
         .map(str::to_owned)
 }
 
-/// Opens a database by name, ignoring missing tables.
-fn open_db<K, D>(env: &heed::Env, name: &str) -> Option<heed::Database<K, D>>
-where
-    K: 'static,
-    D: 'static,
-{
-    // heed's create_database requires a write transaction, but we can
-    // use it in read-only mode by opening a txn, creating the db, and
-    // immediately dropping the txn (the db handle stays valid).
-    let mut wtxn = env.write_txn().ok()?;
-    let db = env.create_database::<K, D>(&mut wtxn, Some(name)).ok()?;
-    // Commit the (empty) txn to finalize the database creation if needed.
-    let _ = wtxn.commit();
-    Some(db)
-}
-
 /// Longest-prefix probe: tries exact keys `[family, len, network]` from
 /// the most specific prefix length down to 0.
 fn probe_prefix(
     rtxn: &heed::RoTxn,
-    db: heed::Database<heed::types::Bytes, heed::types::Bytes>,
+    db: &heed::Database<heed::types::Bytes, heed::types::Bytes>,
     ip: IpAddr,
 ) -> Option<Vec<u8>> {
     match ip {
