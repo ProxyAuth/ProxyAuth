@@ -22,6 +22,7 @@ pub mod cors;
 pub mod error;
 pub mod fdlimit;
 pub mod fs_cache;
+pub mod geoip;
 pub mod ipblocklist;
 pub mod ipnet;
 pub mod loadbalancing;
