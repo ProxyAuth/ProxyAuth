@@ -2,9 +2,10 @@ use crate::encoders::base32 as base32_internal;
 use crate::encoders::urlencoding::encode_url;
 use crate::totp::{Algorithm, TOTP};
 
-// todo!() this file for create all method generete otpuri/totp/base32 and validate totp.
+// TOTP enrollment helpers: base32 secret generation, otpauth:// URI
+// building, and TOTP code generation/validation (delegates to
+// `crate::totp`).
 
-#[allow(dead_code)]
 pub fn generate_base32_secret(length: usize) -> String {
     let mut bytes = vec![0u8; length];
     getrandom::fill(&mut bytes).expect("OS CSPRNG unavailable");
@@ -37,12 +38,15 @@ pub fn generate_otpauth_uri(
     )
 }
 
+// Used by the module's own tests; kept private but reachable from
+// `generate_totp_code`/`validate_totp_code` below.
+#[allow(dead_code)]
 fn decode_b32_nopad(s: &str) -> Result<Vec<u8>, String> {
     let norm = s.trim().replace(' ', "").to_ascii_uppercase();
     base32_internal::decode_base32_result(&norm).map_err(|e| format!("Base32 decode error: {e}"))
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // exercised by this module's tests
 pub fn generate_totp_code(
     secret_base32: &str,
     algorithm: Algorithm,
@@ -56,7 +60,7 @@ pub fn generate_totp_code(
     Ok(totp.generate(std::time::SystemTime::now()))
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // exercised by this module's tests
 pub fn validate_totp_code(
     user_code: &str,
     secret_base32: &str,
