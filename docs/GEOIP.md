@@ -77,4 +77,4 @@ Example log format:
 ## See Also
 
 - [IPDB project](https://github.com/your-org/ipdb) — the companion database server
-- [RFC 6238](https://datatracker.ietf.org/doc/html/rfc6238) — TOTP (not related to GeoIP, but mentioned in the codebase)
+- `docs/geoip-example.json` — example configuration snippet
