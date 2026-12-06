@@ -14,6 +14,10 @@
 
 pub mod acme;
 pub mod compression;
+// Module inception is intentional: `config::config` holds the runtime
+// config types (AppConfig, RouteRule) while `config::def_config` holds
+// the defaults; renaming would break dozens of import paths.
+#[allow(clippy::module_inception)]
 pub mod config;
 pub mod def_config;
 pub mod internal_cache;

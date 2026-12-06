@@ -199,12 +199,13 @@ impl Middleware for VhostListenGuard {
         // The ACME HTTP-01 challenge (port 80, separate listener) is not
         // concerned; `local_port` absent = test request.
         if let Some(lp) = local_port
-            && lp != expected && !is_acme_challenge(req.path()) {
-                let res =
-                    HttpResponse::build(crate::hyper_web::http::StatusCode::MISDIRECTED_REQUEST)
-                        .body("421 Misdirected Request");
-                return Box::pin(async move { Ok(req.into_response(res)) });
-            }
+            && lp != expected
+            && !is_acme_challenge(req.path())
+        {
+            let res = HttpResponse::build(crate::hyper_web::http::StatusCode::MISDIRECTED_REQUEST)
+                .body("421 Misdirected Request");
+            return Box::pin(async move { Ok(req.into_response(res)) });
+        }
 
         let proto = route.map(route_protocol).unwrap_or_default();
         if !proto.accepts(req.version()) {

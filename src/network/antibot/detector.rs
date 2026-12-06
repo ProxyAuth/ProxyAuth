@@ -149,7 +149,6 @@ pub async fn hostname_allowed(
 
 /// A CSV line: each field quoted, quotes doubled,
 /// newlines removed (a User-Agent cannot break the file).
-
 pub fn csv_line(fields: &[&str]) -> String {
     let mut line = fields
         .iter()

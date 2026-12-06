@@ -97,9 +97,10 @@ impl<'a> MakeWriter<'a> for ProxyAuthFileMakeWriter {
 /// (the `OnceLock` is simply still empty).
 pub fn flush_proxyauth_log() {
     if let Some(lock) = PROXYAUTH_LOG_FILE.get()
-        && let Ok(mut w) = lock.lock() {
-            let _ = w.flush();
-        }
+        && let Ok(mut w) = lock.lock()
+    {
+        let _ = w.flush();
+    }
 }
 
 /// Periodic flush, same interval and reasoning as

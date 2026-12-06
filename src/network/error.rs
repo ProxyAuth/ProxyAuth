@@ -170,10 +170,11 @@ pub async fn render_error_page(
 
     let mut target_url = format!("{}{}", rule.target.trim_end_matches('/'), forward_path);
     if let Some(q) = &query_opt
-        && !q.is_empty() {
-            target_url.push('?');
-            target_url.push_str(q);
-        }
+        && !q.is_empty()
+    {
+        target_url.push('?');
+        target_url.push_str(q);
+    }
     let full_url = if target_url.starts_with("http") {
         target_url.clone()
     } else {
@@ -208,13 +209,10 @@ pub async fn render_error_page(
         }
     };
 
-    let backend_host = match full_url
+    let backend_host = full_url
         .split_once("://")
         .and_then(|(_, rest)| rest.split_once('/').map(|(h, _)| h))
-    {
-        Some(h) => h,
-        None => "",
-    };
+        .unwrap_or("");
 
     let mut rb = Request::builder()
         .method("GET")
@@ -374,12 +372,13 @@ pub async fn render_error_page(
         .get("content-type")
         .and_then(|v: &hyper::header::HeaderValue| v.to_str().ok())
         .map(|s: &str| s.to_ascii_lowercase())
-        && !ct.contains("html") {
-            inj_headers.insert(
-                CONTENT_TYPE,
-                HeaderValue::from_static("text/html; charset=utf-8"),
-            );
-        }
+        && !ct.contains("html")
+    {
+        inj_headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("text/html; charset=utf-8"),
+        );
+    }
 
     let session_cookie_enabled = vhost_route
         .map(|r| r.session_cookie_enabled(&data.config))
@@ -387,10 +386,12 @@ pub async fn render_error_page(
     let csrf_enabled = vhost_route
         .map(|r| r.csrf_enabled(&data.config))
         .unwrap_or(data.config.csrf_token);
-    if session_cookie_enabled && csrf_enabled
-        && let Some((new_body, _)) = inject_csrf_token(&inj_headers, &plain, &data.config.secret) {
-            plain = new_body;
-        }
+    if session_cookie_enabled
+        && csrf_enabled
+        && let Some((new_body, _)) = inject_csrf_token(&inj_headers, &plain, &data.config.secret)
+    {
+        plain = new_body;
+    }
 
     let (final_body, final_ce_opt) = match encoding.as_deref() {
         Some("gzip") => {

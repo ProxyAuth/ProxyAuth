@@ -787,11 +787,11 @@ pub fn init_backend_caches(routes: &[RouteRule]) -> Result<Vec<String>, String> 
                 || !name
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)))
-            {
-                return Err(format!(
-                    "{place}: `identity_cookie` {name:?} is not a valid cookie name"
-                ));
-            }
+        {
+            return Err(format!(
+                "{place}: `identity_cookie` {name:?} is not a valid cookie name"
+            ));
+        }
         if cfg.force_cache && cfg.default_ttl == 0 {
             return Err(format!(
                 "routes.yml: route `{}` (vhost {:?}): cache_backend: `force_cache: true` needs a `ttl` (seconds) — ProxyAuth decides how long responses are kept",
@@ -959,9 +959,10 @@ fn identity_of<'a>(req: &'a HeaderMap, identity_cookie: Option<&str>) -> &'a [u8
         return a.as_bytes();
     }
     if identity_cookie.is_none()
-        && let Some(c) = req.get(header::COOKIE) {
-            return c.as_bytes();
-        }
+        && let Some(c) = req.get(header::COOKIE)
+    {
+        return c.as_bytes();
+    }
     b""
 }
 
@@ -1012,10 +1013,9 @@ pub struct Pending {
 
 /// `X-Cache-Reason`, in debug mode.
 fn annotate(headers: &mut HeaderMap, debug: bool, reason: &str) {
-    if debug
-        && let Ok(v) = HeaderValue::from_str(reason) {
-            headers.insert("x-cache-reason", v);
-        }
+    if debug && let Ok(v) = HeaderValue::from_str(reason) {
+        headers.insert("x-cache-reason", v);
+    }
 }
 
 impl Drop for Pending {
@@ -1182,9 +1182,11 @@ pub async fn begin(
         // Another request may have just loaded it.
         if !force_fresh
             && let Ok(Some(c)) = lookup(&cache)
-                && c.fresh_until > Instant::now() && !c.always_revalidate {
-                    return Step::Hit(hit_response(&c, "HIT"));
-                }
+            && c.fresh_until > Instant::now()
+            && !c.always_revalidate
+        {
+            return Step::Hit(hit_response(&c, "HIT"));
+        }
     }
     Step::Fetch(pending)
 }
@@ -1227,37 +1229,38 @@ impl Pending {
 
         // Successful revalidation.
         if resp.status() == StatusCode::NOT_MODIFIED
-            && let Some(stale) = &self.stale {
-                let d = directives(resp.headers());
-                let mut headers = stale.headers.clone();
-                for name in [
-                    header::CACHE_CONTROL,
-                    header::EXPIRES,
-                    header::DATE,
-                    header::ETAG,
-                ] {
-                    if let Some(v) = resp.headers().get(&name) {
-                        headers.insert(name, v.clone());
-                    }
+            && let Some(stale) = &self.stale
+        {
+            let d = directives(resp.headers());
+            let mut headers = stale.headers.clone();
+            for name in [
+                header::CACHE_CONTROL,
+                header::EXPIRES,
+                header::DATE,
+                header::ETAG,
+            ] {
+                if let Some(v) = resp.headers().get(&name) {
+                    headers.insert(name, v.clone());
                 }
-                let fresh = freshness(&headers, &directives(&headers), cfg.default_ttl)
-                    .unwrap_or(Duration::ZERO);
-                let now = Instant::now();
-                let refreshed = Arc::new(Cached {
-                    status: stale.status,
-                    headers,
-                    body: stale.body.clone(),
-                    stored_at: now,
-                    initial_age: 0,
-                    fresh_until: now + fresh,
-                    keep_until: now + fresh + KEEP_STALE_FOR,
-                    shared_explicit: stale.shared_explicit || d.public || d.s_maxage.is_some(),
-                    always_revalidate: stale.always_revalidate || d.no_cache,
-                    vary: stale.vary.clone(),
-                });
-                self.insert_variant(refreshed.clone());
-                return hit_response(&refreshed, "REVALIDATED");
             }
+            let fresh = freshness(&headers, &directives(&headers), cfg.default_ttl)
+                .unwrap_or(Duration::ZERO);
+            let now = Instant::now();
+            let refreshed = Arc::new(Cached {
+                status: stale.status,
+                headers,
+                body: stale.body.clone(),
+                stored_at: now,
+                initial_age: 0,
+                fresh_until: now + fresh,
+                keep_until: now + fresh + KEEP_STALE_FOR,
+                shared_explicit: stale.shared_explicit || d.public || d.s_maxage.is_some(),
+                always_revalidate: stale.always_revalidate || d.no_cache,
+                vary: stale.vary.clone(),
+            });
+            self.insert_variant(refreshed.clone());
+            return hit_response(&refreshed, "REVALIDATED");
+        }
 
         let (mut parts, body) = resp.into_parts();
         let d = directives(&parts.headers);
@@ -1307,10 +1310,14 @@ impl Pending {
             // no error statuses kept, size bounded.
             if !CACHEABLE_STATUS.contains(&parts.status.as_u16()) {
                 Some(format!("status {} is not cacheable", parts.status.as_u16()))
-            } else { length.filter(|&l| l > cfg.max_object_size()).map(|l| format!(
-                    "too large: {l} bytes > max_object_size {}",
-                    cfg.max_object_size()
-                )) }
+            } else {
+                length.filter(|&l| l > cfg.max_object_size()).map(|l| {
+                    format!(
+                        "too large: {l} bytes > max_object_size {}",
+                        cfg.max_object_size()
+                    )
+                })
+            }
         } else if !CACHEABLE_STATUS.contains(&parts.status.as_u16()) {
             Some(format!("status {} is not cacheable", parts.status.as_u16()))
         } else if d.no_store {

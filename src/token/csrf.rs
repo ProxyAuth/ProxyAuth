@@ -214,9 +214,10 @@ pub fn validate_csrf_token(
         .get("X-CSRF-Token")
         .or_else(|| req.headers().get("X-CSRFToken"))
         && let Ok(token_str) = header_token.to_str()
-            && verify_csrf_token(secret, token_str) {
-                return true;
-            }
+        && verify_csrf_token(secret, token_str)
+    {
+        return true;
+    }
 
     // Access headers via &str (historical: avoided the http 0.2 vs 1.x conflict from the actix era)
     let content_type = req
@@ -229,15 +230,17 @@ pub fn validate_csrf_token(
 
     if ct_lower.starts_with("application/x-www-form-urlencoded")
         && let Ok(body_str) = std::str::from_utf8(body)
-            && let Some(token) = get_form_param(body_str, "csrf_token") {
-                return verify_csrf_token(secret, &token);
-            }
+        && let Some(token) = get_form_param(body_str, "csrf_token")
+    {
+        return verify_csrf_token(secret, &token);
+    }
 
     if ct_lower.starts_with("application/json")
         && let Ok(body_str) = std::str::from_utf8(body)
-            && let Some(token) = extract_json_csrf_token(body_str) {
-                return verify_csrf_token(secret, &token);
-            }
+        && let Some(token) = extract_json_csrf_token(body_str)
+    {
+        return verify_csrf_token(secret, &token);
+    }
 
     if ct_lower.starts_with("multipart/form-data") {
         return false;
@@ -249,9 +252,10 @@ pub fn validate_csrf_token(
 fn extract_json_csrf_token(json_str: &str) -> Option<String> {
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(json_str)
         && let Some(token) = json.get("csrf_token")
-            && let Some(token_str) = token.as_str() {
-                return Some(token_str.to_string());
-            }
+        && let Some(token_str) = token.as_str()
+    {
+        return Some(token_str.to_string());
+    }
     None
 }
 
@@ -311,13 +315,13 @@ pub fn verify_csrf_token(secret: &str, token: &str) -> bool {
     let key = blake3::hash(secret.as_bytes());
     let expected = blake3::keyed_hash(key.as_bytes(), &payload);
 
-    if expected.as_bytes().len() != sig_b.len() || {
-        let mut result = 0u8;
-        for i in 0..expected.as_bytes().len() {
-            result |= expected.as_bytes()[i] ^ sig_b[i];
-        }
-        result != 0
-    } {
+    if expected.as_bytes().len() != sig_b.len()
+        || expected
+            .as_bytes()
+            .iter()
+            .zip(sig_b)
+            .any(|(a, b)| a ^ b != 0)
+    {
         return false;
     }
 
@@ -327,9 +331,10 @@ pub fn verify_csrf_token(secret: &str, token: &str) -> bool {
 fn get_form_param(body_utf8: &str, name: &str) -> Option<String> {
     for pair in body_utf8.split('&') {
         if let Some((k, v)) = pair.split_once('=')
-            && k == name {
-                return Some(crate::encoders::urlencoding::decode_url(v));
-            }
+            && k == name
+        {
+            return Some(crate::encoders::urlencoding::decode_url(v));
+        }
     }
     None
 }

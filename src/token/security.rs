@@ -24,25 +24,25 @@ use tracing::{error, info, warn};
 
 pub fn get_build_time() -> u64 {
     let get_build = get();
-    
+
     get_build.build_time
 }
 
 pub fn get_build_rand() -> u64 {
     let get_build = get();
-    
+
     get_build.build_rand
 }
 
 pub fn get_build_seed2() -> u64 {
     let get_build = get();
-    
+
     get_build.build_seed2
 }
 
 pub fn get_build_epochdate() -> i64 {
     let get_build = get();
-    
+
     get_build.build_epoch
 }
 
@@ -61,7 +61,7 @@ pub fn get_build_datetime() -> Timestamp {
 
 pub fn get_build_hk() -> String {
     let get_build = get();
-    
+
     get_build.build_hk
 }
 
@@ -82,18 +82,36 @@ pub fn format_long_date(seconds: u128) -> String {
     )
 }
 
+/// Error type for [`check_date_token`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DateTokenError;
+
+impl std::fmt::Display for DateTokenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "date token invalid or expired")
+    }
+}
+
+impl std::error::Error for DateTokenError {}
+
+impl From<jiff::Error> for DateTokenError {
+    fn from(_: jiff::Error) -> Self {
+        DateTokenError
+    }
+}
+
 pub fn check_date_token(
     time_str: &str,
     username: &str,
     ip: &str,
     timezone: &str,
-) -> Result<u64, ()> {
+) -> Result<u64, DateTokenError> {
     // Validate that the timezone string is a real IANA name (cheap check,
     // keeps misconfigured deployments honest). The comparison itself is
     // done in UTC instants, so no conversion is needed.
     jiff::tz::TimeZone::get(timezone).map_err(|_| {
         warn!("[{}] invalid timezone '{}'", ip, timezone);
-        
+        DateTokenError
     })?;
 
     let expire_time: Timestamp = time_str
@@ -109,12 +127,12 @@ pub fn check_date_token(
         })
         .map_err(|_| {
             warn!("[{}] failed to parse expiration time: {}", ip, time_str);
-            
+            DateTokenError
         })?;
 
     if Timestamp::now() >= expire_time {
         warn!("[{}] token is expired for user {}", ip, username);
-        return Err(());
+        return Err(DateTokenError);
     }
 
     let diff = (expire_time - Timestamp::now()).as_secs_f64() as u64;

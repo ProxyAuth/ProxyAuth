@@ -201,23 +201,26 @@ impl<'a> CachePolicy<'a> {
             return false;
         }
         if let Some(exts) = self.pick_list(|c| c.extensions.as_ref())
-            && !exts.is_empty() {
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if !exts
-                    .iter()
-                    .any(|e| e.trim_start_matches('.').eq_ignore_ascii_case(&ext))
-                {
-                    return false;
-                }
-            }
-        if let Some(types) = self.pick_list(|c| c.mime_types.as_ref())
-            && !types.is_empty() && !types.iter().any(|p| mime_matches(p, mime)) {
+            && !exts.is_empty()
+        {
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !exts
+                .iter()
+                .any(|e| e.trim_start_matches('.').eq_ignore_ascii_case(&ext))
+            {
                 return false;
             }
+        }
+        if let Some(types) = self.pick_list(|c| c.mime_types.as_ref())
+            && !types.is_empty()
+            && !types.iter().any(|p| mime_matches(p, mime))
+        {
+            return false;
+        }
         true
     }
 }

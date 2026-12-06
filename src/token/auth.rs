@@ -93,11 +93,9 @@ pub fn is_ip_allowed(ip_str: &str, user: &User) -> bool {
     match &user.allow {
         None => true,
         Some(list) if list.is_empty() => true,
-        Some(list) => list.iter().any(|net_str| {
-            net_str
-                .parse::<IpNet>()
-                .is_ok_and(|net| net.contains(&ip))
-        }),
+        Some(list) => list
+            .iter()
+            .any(|net_str| net_str.parse::<IpNet>().is_ok_and(|net| net.contains(&ip))),
     }
 }
 
@@ -224,13 +222,14 @@ pub async fn check_login_credentials<'a>(
     }
 
     if let Some(vr) = vhost_route
-        && !vr.login_authorized(&matched_user.username, &data.config) {
-            warn!(
-                "[{}] Login denied for user {} — not authorized for this vhost (allow_users/allow_groups/allow_roles/exclude_users)",
-                ip, matched_user.username
-            );
-            return LoginResult::Denied("Access denied");
-        }
+        && !vr.login_authorized(&matched_user.username, &data.config)
+    {
+        warn!(
+            "[{}] Login denied for user {} — not authorized for this vhost (allow_users/allow_groups/allow_roles/exclude_users)",
+            ip, matched_user.username
+        );
+        return LoginResult::Denied("Access denied");
+    }
 
     let login_via_otp_enabled = vhost_route
         .map(|r| r.resolved_login_via_otp(&data.config))
@@ -536,21 +535,22 @@ pub async fn existing_session_response(
             resp.append_header(("location", redirect_target));
 
             if let Some(origin_header) = req.headers().get(header::ORIGIN)
-                && let Ok(origin_str) = origin_header.to_str() {
-                    let cors_origins = vhost_route
-                        .and_then(|r| r.resolved_cors_origins(&data.config))
-                        .or(data.config.cors_origins.as_ref());
-                    if let Some(cors_origins) = cors_origins {
-                        let origin_normalized = origin_str.trim_end_matches('/');
-                        if cors_origins
-                            .iter()
-                            .any(|allowed| allowed.trim_end_matches('/') == origin_normalized)
-                        {
-                            resp.append_header((header::ACCESS_CONTROL_ALLOW_ORIGIN, origin_str));
-                            resp.append_header((header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
-                        }
+                && let Ok(origin_str) = origin_header.to_str()
+            {
+                let cors_origins = vhost_route
+                    .and_then(|r| r.resolved_cors_origins(&data.config))
+                    .or(data.config.cors_origins.as_ref());
+                if let Some(cors_origins) = cors_origins {
+                    let origin_normalized = origin_str.trim_end_matches('/');
+                    if cors_origins
+                        .iter()
+                        .any(|allowed| allowed.trim_end_matches('/') == origin_normalized)
+                    {
+                        resp.append_header((header::ACCESS_CONTROL_ALLOW_ORIGIN, origin_str));
+                        resp.append_header((header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
                     }
                 }
+            }
 
             Some(resp.finish())
         }
@@ -732,13 +732,14 @@ pub async fn auth(
         // way, so this only applies when a vhost is actually
         // resolved.
         if let Some(vr) = vhost_route
-            && !vr.login_authorized(&user.username, &data.config) {
-                warn!(
-                    "[{}] Login denied for user {} — not authorized for this vhost (allow_users/allow_groups/allow_roles/exclude_users)",
-                    ip, user.username
-                );
-                return render_error_page(&req, data.clone(), "Access denied").await;
-            }
+            && !vr.login_authorized(&user.username, &data.config)
+        {
+            warn!(
+                "[{}] Login denied for user {} — not authorized for this vhost (allow_users/allow_groups/allow_roles/exclude_users)",
+                ip, user.username
+            );
+            return render_error_page(&req, data.clone(), "Access denied").await;
+        }
 
         // totp method
         if login_via_otp_enabled {
@@ -937,23 +938,24 @@ pub async fn auth(
 
             // check cors
             if let Some(origin_header) = req.headers().get(header::ORIGIN)
-                && let Ok(origin_str) = origin_header.to_str() {
-                    let cors_origins = vhost_route
-                        .and_then(|r| r.resolved_cors_origins(&data.config))
-                        .or(data.config.cors_origins.as_ref());
-                    if let Some(cors_origins) = cors_origins {
-                        let origin_normalized = origin_str.trim_end_matches('/');
+                && let Ok(origin_str) = origin_header.to_str()
+            {
+                let cors_origins = vhost_route
+                    .and_then(|r| r.resolved_cors_origins(&data.config))
+                    .or(data.config.cors_origins.as_ref());
+                if let Some(cors_origins) = cors_origins {
+                    let origin_normalized = origin_str.trim_end_matches('/');
 
-                        if cors_origins
-                            .iter()
-                            .any(|allowed| allowed.trim_end_matches('/') == origin_normalized)
-                        {
-                            resp.insert_header((header::ACCESS_CONTROL_ALLOW_ORIGIN, origin_str));
-                            resp.insert_header((header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
-                            resp.insert_header((header::ACCESS_CONTROL_MAX_AGE, "3600"));
-                        }
+                    if cors_origins
+                        .iter()
+                        .any(|allowed| allowed.trim_end_matches('/') == origin_normalized)
+                    {
+                        resp.insert_header((header::ACCESS_CONTROL_ALLOW_ORIGIN, origin_str));
+                        resp.insert_header((header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
+                        resp.insert_header((header::ACCESS_CONTROL_MAX_AGE, "3600"));
                     }
                 }
+            }
 
             resp.cookie(new_cookie);
 

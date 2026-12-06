@@ -803,12 +803,14 @@ where
                             };
                             tokio::task::spawn_local(handle_connection(
                                 stream,
-                                peer,
-                                local_addr,
-                                cfg.clone(),
-                                app.clone(),
-                                builders.clone(),
-                                shutdown_task.clone(),
+                                ConnCtx {
+                                    peer,
+                                    local_addr,
+                                    cfg: cfg.clone(),
+                                    app: app.clone(),
+                                    builders: builders.clone(),
+                                    shutdown: shutdown_task.clone(),
+                                },
                                 guard,
                             ));
                         }
@@ -842,12 +844,14 @@ where
 
                 tokio::task::spawn_local(handle_connection(
                     stream,
-                    conn.peer,
-                    conn.local_addr,
-                    cfg,
-                    app.clone(),
-                    builders.clone(),
-                    shutdown.clone(),
+                    ConnCtx {
+                        peer: conn.peer,
+                        local_addr: conn.local_addr,
+                        cfg,
+                        app: app.clone(),
+                        builders: builders.clone(),
+                        shutdown: shutdown.clone(),
+                    },
                     guard,
                 ));
             },
@@ -941,26 +945,37 @@ fn make_builder(opts: &ServerOptions) -> auto::Builder<LocalExec> {
     b
 }
 
-async fn handle_connection(
-    stream: tokio::net::TcpStream,
+/// Connection context shared by the plain and TLS paths.
+struct ConnCtx {
     peer: SocketAddr,
     local_addr: Option<SocketAddr>,
     cfg: ListenerCfg,
     app: AppService,
     builders: Rc<Builders>,
     shutdown: Arc<AtomicBool>,
-    _guard: LoadGuard,
-) {
+}
+
+async fn handle_connection(stream: tokio::net::TcpStream, ctx: ConnCtx, _guard: LoadGuard) {
+    let ConnCtx {
+        peer,
+        local_addr,
+        cfg,
+        app,
+        builders,
+        shutdown,
+    } = ctx;
     let Some(tls) = cfg.tls else {
         serve(
             TokioIo::new(stream),
-            peer,
-            local_addr,
-            false,
-            app,
-            &builders,
-            cfg.protocol,
-            shutdown,
+            ServeCtx {
+                peer,
+                local_addr,
+                secure: false,
+                app,
+                builders,
+                protocol: cfg.protocol,
+                shutdown,
+            },
         )
         .await;
         return;
@@ -1000,29 +1015,44 @@ async fn handle_connection(
     };
     serve(
         TokioIo::new(tls_stream),
-        peer,
-        local_addr,
-        true,
-        app,
-        &builders,
-        negotiated,
-        shutdown,
+        ServeCtx {
+            peer,
+            local_addr,
+            secure: true,
+            app,
+            builders,
+            protocol: negotiated,
+            shutdown,
+        },
     )
     .await;
 }
 
-async fn serve<I>(
-    io: I,
+/// Shared context for [`serve`]: everything the connection needs beyond
+/// the raw I/O stream.
+struct ServeCtx {
     peer: SocketAddr,
     local_addr: Option<SocketAddr>,
     secure: bool,
     app: AppService,
-    builders: &Builders,
+    builders: Rc<Builders>,
     protocol: ConnProtocol,
     shutdown: Arc<AtomicBool>,
-) where
+}
+
+async fn serve<I>(io: I, ctx: ServeCtx)
+where
     I: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
 {
+    let ServeCtx {
+        peer,
+        local_addr,
+        secure,
+        app,
+        builders,
+        protocol,
+        shutdown,
+    } = ctx;
     let svc = hyper::service::service_fn(move |req: Request<Incoming>| {
         let app = app.clone();
         async move { Ok::<_, Infallible>(handle(app, req, peer, local_addr, secure).await) }
@@ -1153,11 +1183,13 @@ fn strip_body_for_head(res: &mut super::response::HttpResponse) {
     let body = res.take_body();
     let status = res.status().as_u16();
     let may_have_length = !(status < 200 || status == 204 || status == 304);
-    if may_have_length && !res.headers().contains_key(header::CONTENT_LENGTH)
-        && let super::body::BodySize::Sized(n) = body.size() {
-            res.headers_mut()
-                .insert(header::CONTENT_LENGTH, HeaderValue::from(n));
-        }
+    if may_have_length
+        && !res.headers().contains_key(header::CONTENT_LENGTH)
+        && let super::body::BodySize::Sized(n) = body.size()
+    {
+        res.headers_mut()
+            .insert(header::CONTENT_LENGTH, HeaderValue::from(n));
+    }
     // `body` (possibly a stream from the backend) is dropped here.
 }
 
@@ -1165,11 +1197,13 @@ fn normalize_uri(uri: Uri, version: Version, headers: &mut http::HeaderMap) -> U
     if uri.authority().is_none() {
         return uri;
     }
-    if version == Version::HTTP_2 && !headers.contains_key(header::HOST)
+    if version == Version::HTTP_2
+        && !headers.contains_key(header::HOST)
         && let Some(auth) = uri.authority()
-            && let Ok(v) = HeaderValue::from_str(auth.as_str()) {
-                headers.insert(header::HOST, v);
-            }
+        && let Ok(v) = HeaderValue::from_str(auth.as_str())
+    {
+        headers.insert(header::HOST, v);
+    }
     match uri.path_and_query() {
         Some(pq) => Uri::builder()
             .path_and_query(pq.clone())

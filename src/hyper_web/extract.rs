@@ -147,9 +147,10 @@ pub(crate) async fn read_body(
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<usize>().ok())
-        && len > limit {
-            return Err(PayloadError::Overflow.into());
-        }
+        && len > limit
+    {
+        return Err(PayloadError::Overflow.into());
+    }
 
     let Some(body) = body else {
         return Ok(Bytes::new());

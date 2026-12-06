@@ -12,20 +12,20 @@ use tracing::warn;
 fn cors_response(mut resp: HttpResponseBuilder, req: &HttpRequest) -> HttpResponseBuilder {
     if let Some(origin) = req.headers().get(header::ORIGIN)
         && let Ok(origin_str) = origin.to_str()
-            && let Some(cors_origins) = &req
-                .app_data::<web::Data<AppState>>()
-                .and_then(|data| data.config.cors_origins.as_ref())
-            {
-                let origin_clean = origin_str.trim_end_matches('/');
-                if cors_origins
-                    .iter()
-                    .any(|o| o.trim_end_matches('/') == origin_clean)
-                {
-                    resp.append_header((header::ACCESS_CONTROL_ALLOW_ORIGIN, origin_str));
-                    resp.append_header((header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
-                    resp.append_header((header::ACCESS_CONTROL_MAX_AGE, "3600"));
-                }
-            }
+        && let Some(cors_origins) = &req
+            .app_data::<web::Data<AppState>>()
+            .and_then(|data| data.config.cors_origins.as_ref())
+    {
+        let origin_clean = origin_str.trim_end_matches('/');
+        if cors_origins
+            .iter()
+            .any(|o| o.trim_end_matches('/') == origin_clean)
+        {
+            resp.append_header((header::ACCESS_CONTROL_ALLOW_ORIGIN, origin_str));
+            resp.append_header((header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
+            resp.append_header((header::ACCESS_CONTROL_MAX_AGE, "3600"));
+        }
+    }
     resp
 }
 

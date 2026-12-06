@@ -166,29 +166,30 @@ impl Middleware for AntiBot {
         if !rule.cfg.hostname_nofiltered.is_empty()
             && rule.hostname_check_enabled(sec)
             && !locked(LockdownRule::Crawlers)
-            && let Some(addr) = ip {
-                return Box::pin(async move {
-                    let wait = Duration::from_secs_f64(rule.cfg.dns_timeout);
-                    if let Some(name) =
-                        hostname_allowed(addr, &rule.cfg.hostname_nofiltered, wait).await
-                    {
-                        if rule.cfg.log_bypass {
-                            rule.detector.bypass(
-                                sec,
-                                &host_s,
-                                ip,
-                                &ua,
-                                &format!("verified hostname {name}"),
-                                &path,
-                            );
-                        }
-                        tracing::debug!(client_ip = %addr, hostname = %name, "antibot: verified hostname, not challenged");
-                        return next.call(req).await;
+            && let Some(addr) = ip
+        {
+            return Box::pin(async move {
+                let wait = Duration::from_secs_f64(rule.cfg.dns_timeout);
+                if let Some(name) =
+                    hostname_allowed(addr, &rule.cfg.hostname_nofiltered, wait).await
+                {
+                    if rule.cfg.log_bypass {
+                        rule.detector.bypass(
+                            sec,
+                            &host_s,
+                            ip,
+                            &ua,
+                            &format!("verified hostname {name}"),
+                            &path,
+                        );
                     }
-                    let res = challenge_or_refuse(reg, rule, sec, &host_s, ip, &ua, &path, &req);
-                    Ok(req.into_response(res))
-                });
-            }
+                    tracing::debug!(client_ip = %addr, hostname = %name, "antibot: verified hostname, not challenged");
+                    return next.call(req).await;
+                }
+                let res = challenge_or_refuse(reg, rule, sec, &host_s, ip, &ua, &path, &req);
+                Ok(req.into_response(res))
+            });
+        }
         let res = challenge_or_refuse(reg, rule, sec, &host_s, ip, &ua, &path, &req);
         Box::pin(async move { Ok(req.into_response(res)) })
     }

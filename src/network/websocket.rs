@@ -203,9 +203,10 @@ pub async fn tunnel(
         }
         if !h.contains_key(header::HOST)
             && let Some(auth) = uri.authority()
-                && let Ok(v) = HeaderValue::from_str(auth.as_str()) {
-                    h.insert(header::HOST, v);
-                }
+            && let Ok(v) = HeaderValue::from_str(auth.as_str())
+        {
+            h.insert(header::HOST, v);
+        }
     }
     let backend_req = match builder.body(Empty::<Bytes>::new()) {
         Ok(r) => r,

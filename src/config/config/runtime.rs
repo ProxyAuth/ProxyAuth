@@ -112,9 +112,10 @@ pub fn clear_otpkey(config_path: &str, username: &str) -> Result<bool, String> {
         if name == Some(username) {
             found = true;
             if let Some(obj) = user.as_object_mut()
-                && obj.remove("otpkey").is_some() {
-                    cleared = true;
-                }
+                && obj.remove("otpkey").is_some()
+            {
+                cleared = true;
+            }
             break;
         }
     }

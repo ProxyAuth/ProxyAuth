@@ -1230,15 +1230,17 @@ impl RouteRule {
 
         if !self.allow_groups.is_empty()
             && let Some(user_groups) = config.groups_for_username(username)
-                && user_groups.iter().any(|g| self.allow_groups.contains(g)) {
-                    return true;
-                }
+            && user_groups.iter().any(|g| self.allow_groups.contains(g))
+        {
+            return true;
+        }
 
         if !self.allow_roles.is_empty()
             && let Some(user_roles) = config.roles_for_username(username)
-                && user_roles.iter().any(|r| self.allow_roles.contains(r)) {
-                    return true;
-                }
+            && user_roles.iter().any(|r| self.allow_roles.contains(r))
+        {
+            return true;
+        }
 
         false
     }

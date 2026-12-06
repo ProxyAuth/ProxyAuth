@@ -30,6 +30,8 @@ impl Algorithm {
 }
 
 /// TOTP structure
+// `TOTP` keeps the protocol's own capitalization (RFC 6238).
+#[allow(clippy::upper_case_acronyms)]
 pub struct TOTP {
     algorithm: Algorithm,
     digits: u32,

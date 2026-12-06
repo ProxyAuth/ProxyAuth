@@ -121,30 +121,31 @@ pub async fn start_revoked_token_ttl(
     );
 
     if let Some(url) = redis_url
-        && REDIS.get().is_none() {
-            let mut attempts = 3;
-            while attempts > 0 {
-                match Client::open(url.clone()) {
-                    Ok(client) => {
-                        let _ = REDIS.set(client);
-                        debug!("[RevokedSync] Redis initialized successfully");
-                        break;
-                    }
-                    Err(e) => {
-                        attempts -= 1;
-                        error!(
-                            "[RevokedSync] Failed to initialize Redis: {e}. Retrying... ({attempts} attempts left)"
-                        );
-                        tokio::time::sleep(Duration::from_secs(5)).await;
-                    }
+        && REDIS.get().is_none()
+    {
+        let mut attempts = 3;
+        while attempts > 0 {
+            match Client::open(url.clone()) {
+                Ok(client) => {
+                    let _ = REDIS.set(client);
+                    debug!("[RevokedSync] Redis initialized successfully");
+                    break;
+                }
+                Err(e) => {
+                    attempts -= 1;
+                    error!(
+                        "[RevokedSync] Failed to initialize Redis: {e}. Retrying... ({attempts} attempts left)"
+                    );
+                    tokio::time::sleep(Duration::from_secs(5)).await;
                 }
             }
-            if REDIS.get().is_none() {
-                error!(
-                    "[RevokedSync] Failed to initialize Redis after retries; revocations stay local"
-                );
-            }
         }
+        if REDIS.get().is_none() {
+            error!(
+                "[RevokedSync] Failed to initialize Redis after retries; revocations stay local"
+            );
+        }
+    }
 
     // The sync loop runs with or without Redis: LMDB still has to be read
     // back and purged on its own.
@@ -351,9 +352,10 @@ fn pull_from_redis(client: &Client, map: &RevokedTokenMap, now: u64) {
                             continue;
                         }
                         if lmdb_get(&token_id) != Some(value)
-                            && let Err(e) = lmdb_put(&token_id, value) {
-                                error!("[RevokedSync] LMDB put error for {token_id}: {e}");
-                            }
+                            && let Err(e) = lmdb_put(&token_id, value)
+                        {
+                            error!("[RevokedSync] LMDB put error for {token_id}: {e}");
+                        }
                         map.insert(token_id, value);
                     }
                 }
@@ -490,21 +492,22 @@ fn lmdb_read_all_into(map: &RevokedTokenMap) {
     for entry in loaded.iter() {
         let (key, mut value) = (entry.key().clone(), *entry.value());
         if value == 0
-            && let Some(bounded) = migrated_purge_at(now) {
-                match lmdb_put_record(
-                    &key,
-                    RevocationRecord {
-                        revoked_at: now,
-                        value: bounded,
-                    },
-                ) {
-                    Ok(()) => {
-                        value = bounded;
-                        migrated += 1;
-                    }
-                    Err(e) => error!("[RevokedSync] Could not bound legacy entry {key}: {e}"),
+            && let Some(bounded) = migrated_purge_at(now)
+        {
+            match lmdb_put_record(
+                &key,
+                RevocationRecord {
+                    revoked_at: now,
+                    value: bounded,
+                },
+            ) {
+                Ok(()) => {
+                    value = bounded;
+                    migrated += 1;
                 }
+                Err(e) => error!("[RevokedSync] Could not bound legacy entry {key}: {e}"),
             }
+        }
         map.insert(key, value);
     }
     if migrated > 0 {

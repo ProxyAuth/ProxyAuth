@@ -85,10 +85,11 @@ impl CapPage {
                 .and_then(|m| m.modified())
                 .ok();
             if mtime != c.1
-                && let Ok(b) = std::fs::read(&self.path) {
-                    c.0 = bytes::Bytes::from(b);
-                    c.1 = mtime;
-                }
+                && let Ok(b) = std::fs::read(&self.path)
+            {
+                c.0 = bytes::Bytes::from(b);
+                c.1 = mtime;
+            }
         }
         c.0.clone()
     }

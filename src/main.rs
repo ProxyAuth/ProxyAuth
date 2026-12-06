@@ -242,29 +242,30 @@ async fn acme_http01_responder(
     req: crate::hyper_web::HttpRequest,
 ) -> crate::hyper_web::HttpResponse {
     if req.method() == crate::hyper_web::http::Method::GET
-        && let Some(token) = crate::acme::challenge::extract_token(req.path()) {
-            let host = req.connection_info().host().to_string();
-            let vhost = crate::network::proxy::normalize_host(&host);
-            return match crate::acme::challenge::lookup(&vhost, token) {
-                Some(key_authorization) => crate::hyper_web::HttpResponse::Ok()
-                    .append_header(("server", "ProxyAuth"))
-                    .content_type("application/octet-stream")
-                    .body(key_authorization),
-                // A genuinely unknown/expired token must be a plain
-                // 404 — NOT the HTTPS redirect below. Redirecting a
-                // failed challenge lookup just moves the "not found"
-                // problem to the main server on 443, where it can get
-                // entangled with completely unrelated routing rules
-                // (allow_ips, auth, etc.) that were never meant to
-                // apply to ACME validation at all — a real bug this
-                // comment is here specifically to prevent
-                // reintroducing: it once turned a should-be-404 into a
-                // confusing 403 from an `allow_ips`-restricted route.
-                None => crate::hyper_web::HttpResponse::NotFound()
-                    .append_header(("server", "ProxyAuth"))
-                    .finish(),
-            };
-        }
+        && let Some(token) = crate::acme::challenge::extract_token(req.path())
+    {
+        let host = req.connection_info().host().to_string();
+        let vhost = crate::network::proxy::normalize_host(&host);
+        return match crate::acme::challenge::lookup(&vhost, token) {
+            Some(key_authorization) => crate::hyper_web::HttpResponse::Ok()
+                .append_header(("server", "ProxyAuth"))
+                .content_type("application/octet-stream")
+                .body(key_authorization),
+            // A genuinely unknown/expired token must be a plain
+            // 404 — NOT the HTTPS redirect below. Redirecting a
+            // failed challenge lookup just moves the "not found"
+            // problem to the main server on 443, where it can get
+            // entangled with completely unrelated routing rules
+            // (allow_ips, auth, etc.) that were never meant to
+            // apply to ACME validation at all — a real bug this
+            // comment is here specifically to prevent
+            // reintroducing: it once turned a should-be-404 into a
+            // confusing 403 from an `allow_ips`-restricted route.
+            None => crate::hyper_web::HttpResponse::NotFound()
+                .append_header(("server", "ProxyAuth"))
+                .finish(),
+        };
+    }
 
     let host = crate::network::proxy::normalize_host(req.connection_info().host());
     let location = format!("https://{host}{}", req.uri());
@@ -516,22 +517,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(somaxconn) = fs::read_to_string("/proc/sys/net/core/somaxconn")
         .ok()
         .and_then(|s| s.trim().parse::<u32>().ok())
-        && somaxconn < config.socket_listen {
-            eprintln!(
-                "warning: socket_listen is {} but net.core.somaxconn is {somaxconn}: the kernel caps the accept queue at {somaxconn}; raise it with `sysctl -w net.core.somaxconn={}`",
-                config.socket_listen, config.socket_listen
-            );
-        }
+        && somaxconn < config.socket_listen
+    {
+        eprintln!(
+            "warning: socket_listen is {} but net.core.somaxconn is {somaxconn}: the kernel caps the accept queue at {somaxconn}; raise it with `sysctl -w net.core.somaxconn={}`",
+            config.socket_listen, config.socket_listen
+        );
+    }
 
     // Keys nothing reads are ignored by the parser; say so, instead of
     // letting a misspelt setting silently do nothing.
     if let Ok(raw) = fs::read_to_string("/etc/proxyauth/config/config.json")
-        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
-            for unknown in config::unknown_keys::check_app_config(&value, &config) {
-                eprintln!("warning: {unknown}");
-                warn!("{unknown}");
-            }
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
+    {
+        for unknown in config::unknown_keys::check_app_config(&value, &config) {
+            eprintln!("warning: {unknown}");
+            warn!("{unknown}");
         }
+    }
 
     // Periodically re-scan `databases` (if configured) so users added or
     // edited directly in the database eventually take effect without a
@@ -1180,11 +1183,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Old rate limit location: it now lives in routes.yml,
     // per vhost. Signal it rather than ignoring it silently.
     if let Ok(raw) = fs::read_to_string("/etc/proxyauth/config/config.json")
-        && (raw.contains("\"ratelimit_auth\"") || raw.contains("\"ratelimit_proxy\"")) {
-            eprintln!(
-                "warning: config.json: `ratelimit_auth`/`ratelimit_proxy` are no longer read — rate limiting is now configured per vhost with a `ratelimit:` block in routes.yml (see network/ratelimit.rs); remove them from config.json"
-            );
-        }
+        && (raw.contains("\"ratelimit_auth\"") || raw.contains("\"ratelimit_proxy\""))
+    {
+        eprintln!(
+            "warning: config.json: `ratelimit_auth`/`ratelimit_proxy` are no longer read — rate limiting is now configured per vhost with a `ratelimit:` block in routes.yml (see network/ratelimit.rs); remove them from config.json"
+        );
+    }
 
     // Rate limiters, built once and shared by all
     // instances and all their workers: a single counter per vhost,

@@ -22,9 +22,9 @@ mod tests {
     }
 
     #[test]
-    fn to_string_roundtrip() {
+    fn serialize_roundtrip() {
         let info = get();
-        let s = info.to_string();
+        let s = info.serialize();
         let parts: Vec<&str> = s.split('|').collect();
         assert_eq!(parts.len(), 8);
         assert_eq!(parts[0], info.version);
@@ -141,13 +141,13 @@ mod tests {
     }
 
     #[test]
-    fn update_build_info_preserves_through_to_string() {
+    fn update_build_info_preserves_through_serialize() {
         let saved = save_build_info();
         let input = format!("v2|100|200|300|400|500|{}|x,y,z", TEST_HK);
         let input = input.as_str();
         let _ = update_build_info(input);
         let info = get();
-        let serialized = info.to_string();
+        let serialized = info.serialize();
         assert!(serialized.contains("v2"));
         assert!(serialized.contains("100"));
         assert!(serialized.contains("200"));

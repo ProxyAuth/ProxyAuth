@@ -243,18 +243,19 @@ pub fn unban(ip: IpAddr) -> Vec<String> {
     let mut lifted = Vec::new();
     for d in all_detectors() {
         if let Some((_, o)) = d.offenders.remove(&ip)
-            && o.banned_until > sec {
-                lifted.push(d.label.clone());
-                d.write(
-                    &d.label,
-                    &ip.to_string(),
-                    "",
-                    "unbanned by an administrator (proxyauth antibot unban)",
-                    "",
-                    &ClientInfo::default(),
-                );
-                tracing::warn!(client_ip = %ip, vhost = %d.label, "antibot: address unbanned by an administrator");
-            }
+            && o.banned_until > sec
+        {
+            lifted.push(d.label.clone());
+            d.write(
+                &d.label,
+                &ip.to_string(),
+                "",
+                "unbanned by an administrator (proxyauth antibot unban)",
+                "",
+                &ClientInfo::default(),
+            );
+            tracing::warn!(client_ip = %ip, vhost = %d.label, "antibot: address unbanned by an administrator");
+        }
     }
     if !lifted.is_empty() {
         save_all_stores();

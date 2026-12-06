@@ -242,17 +242,18 @@ pub fn compile_format(fmt: &str) -> Vec<Segment> {
 
     while i < bytes.len() {
         if bytes[i] == b'['
-            && let Some(rel_end) = fmt[i + 1..].find(']') {
-                let name = &fmt[i + 1..i + 1 + rel_end];
-                if let Some(field) = Field::from_name(&name.to_ascii_lowercase()) {
-                    if !literal.is_empty() {
-                        out.push(Segment::Literal(std::mem::take(&mut literal)));
-                    }
-                    out.push(Segment::Field(field));
-                    i += rel_end + 2;
-                    continue;
+            && let Some(rel_end) = fmt[i + 1..].find(']')
+        {
+            let name = &fmt[i + 1..i + 1 + rel_end];
+            if let Some(field) = Field::from_name(&name.to_ascii_lowercase()) {
+                if !literal.is_empty() {
+                    out.push(Segment::Literal(std::mem::take(&mut literal)));
                 }
+                out.push(Segment::Field(field));
+                i += rel_end + 2;
+                continue;
             }
+        }
         // Push one char (not one byte) so multi-byte UTF-8 separators
         // in a custom format survive intact.
         let ch = fmt[i..].chars().next().unwrap();
@@ -473,9 +474,10 @@ impl ShardedFile {
     fn flush(&self) {
         for shard in self.shards.iter() {
             if let Ok(mut guard) = shard.lock()
-                && let Some(w) = guard.as_mut() {
-                    let _ = w.flush();
-                }
+                && let Some(w) = guard.as_mut()
+            {
+                let _ = w.flush();
+            }
         }
     }
 }
@@ -870,17 +872,19 @@ fn resolve_log_file(state: &web::Data<AppState>, ctx: Option<&LogContext>, vhost
     // Per-route override (set in routes.yml).
     if let Some(idx) = ctx.and_then(|c| c.route_idx)
         && let Some(rule) = state.routes.routes.get(idx)
-            && let Some(ref lf) = rule.log_file
-                && !lf.is_empty() {
-                    return lf.clone();
-                }
+        && let Some(ref lf) = rule.log_file
+        && !lf.is_empty()
+    {
+        return lf.clone();
+    }
 
     // Per-vhost override (from config.json).
     if let Some(entry) = state.config.logging.vhosts.get(vhost)
         && let Some(ref lf) = entry.log_file
-            && !lf.is_empty() {
-                return lf.clone();
-            }
+        && !lf.is_empty()
+    {
+        return lf.clone();
+    }
 
     // Global default.
     state.config.logging.log_file.clone()
@@ -961,9 +965,10 @@ fn emit(
     // Per-vhost/route file writer: if this request resolved to a
     // dedicated log file, also write the same pre-rendered line there.
     if !log_file.is_empty()
-        && let Some(writers) = VHOST_WRITERS.get() {
-            writers.write(log_file, &line);
-        }
+        && let Some(writers) = VHOST_WRITERS.get()
+    {
+        writers.write(log_file, &line);
+    }
 }
 
 /// Appends the local time (`%Y-%m-%d %H:%M:%S`).

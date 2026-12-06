@@ -121,23 +121,24 @@ async fn add_otpkey_anywhere(data: &web::Data<AppState>, username: &str) -> Resu
     }
 
     if let Ok(config_str) = std::fs::read_to_string("/etc/proxyauth/config/config.json")
-        && let Ok(json) = serde_json::from_str::<serde_json::Value>(&config_str) {
-            let otpkey = json
-                .get("users")
-                .and_then(|users| users.as_array())
-                .and_then(|users| {
-                    users
-                        .iter()
-                        .find(|u| u.get("username").and_then(|n| n.as_str()) == Some(username))
-                })
-                .and_then(|u| u.get("otpkey").and_then(|v| v.as_str()))
-                .map(|s| s.to_string());
-            if let Some(secret) = otpkey {
-                data.otp_overrides
-                    .insert(username.to_string(), Some(secret.clone()));
-                return Ok(secret);
-            }
+        && let Ok(json) = serde_json::from_str::<serde_json::Value>(&config_str)
+    {
+        let otpkey = json
+            .get("users")
+            .and_then(|users| users.as_array())
+            .and_then(|users| {
+                users
+                    .iter()
+                    .find(|u| u.get("username").and_then(|n| n.as_str()) == Some(username))
+            })
+            .and_then(|u| u.get("otpkey").and_then(|v| v.as_str()))
+            .map(|s| s.to_string());
+        if let Some(secret) = otpkey {
+            data.otp_overrides
+                .insert(username.to_string(), Some(secret.clone()));
+            return Ok(secret);
         }
+    }
 
     // Not a file-based account (or the file-based attempt otherwise
     // came up empty) — try the database instead.
@@ -241,20 +242,20 @@ pub async fn get_otpauth_uri_option(
 fn cors_response(mut resp: HttpResponseBuilder, req: &HttpRequest) -> HttpResponseBuilder {
     if let Some(origin) = req.headers().get(header::ORIGIN)
         && let Ok(origin_str) = origin.to_str()
-            && let Some(cors_origins) = &req
-                .app_data::<web::Data<AppState>>()
-                .and_then(|data| data.config.cors_origins.as_ref())
-            {
-                let origin_clean = origin_str.trim_end_matches('/');
-                if cors_origins
-                    .iter()
-                    .any(|o| o.trim_end_matches('/') == origin_clean)
-                {
-                    resp.append_header((header::ACCESS_CONTROL_ALLOW_ORIGIN, origin_str));
-                    resp.append_header((header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
-                    resp.append_header((header::ACCESS_CONTROL_MAX_AGE, "3600"));
-                }
-            }
+        && let Some(cors_origins) = &req
+            .app_data::<web::Data<AppState>>()
+            .and_then(|data| data.config.cors_origins.as_ref())
+    {
+        let origin_clean = origin_str.trim_end_matches('/');
+        if cors_origins
+            .iter()
+            .any(|o| o.trim_end_matches('/') == origin_clean)
+        {
+            resp.append_header((header::ACCESS_CONTROL_ALLOW_ORIGIN, origin_str));
+            resp.append_header((header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
+            resp.append_header((header::ACCESS_CONTROL_MAX_AGE, "3600"));
+        }
+    }
     resp
 }
 

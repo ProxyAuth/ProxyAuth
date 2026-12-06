@@ -575,9 +575,10 @@ pub fn looks_like_api_call(req: &HttpRequest) -> bool {
     }
 
     if let Some(mode) = headers.get("sec-fetch-mode").and_then(|v| v.to_str().ok())
-        && !mode.eq_ignore_ascii_case("navigate") {
-            return true;
-        }
+        && !mode.eq_ignore_ascii_case("navigate")
+    {
+        return true;
+    }
 
     if let Some(accept) = headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()) {
         let accept = accept.to_ascii_lowercase();

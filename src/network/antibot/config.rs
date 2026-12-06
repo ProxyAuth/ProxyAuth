@@ -1000,16 +1000,18 @@ impl Page {
     pub fn html(&self) -> String {
         let mut c = self.cached.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(p) = &self.path
-            && c.2.elapsed() >= Duration::from_secs(5) {
-                c.2 = Instant::now();
-                let mtime = std::fs::metadata(p).and_then(|m| m.modified()).ok();
-                if mtime != c.1
-                    && let Ok(h) = std::fs::read_to_string(p)
-                        && (h.contains("{{ script }}") || h.contains("{{script}}")) {
-                            c.0 = h;
-                            c.1 = mtime;
-                        }
+            && c.2.elapsed() >= Duration::from_secs(5)
+        {
+            c.2 = Instant::now();
+            let mtime = std::fs::metadata(p).and_then(|m| m.modified()).ok();
+            if mtime != c.1
+                && let Ok(h) = std::fs::read_to_string(p)
+                && (h.contains("{{ script }}") || h.contains("{{script}}"))
+            {
+                c.0 = h;
+                c.1 = mtime;
             }
+        }
         c.0.clone()
     }
 }

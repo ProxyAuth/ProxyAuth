@@ -93,13 +93,15 @@ fn main() {
     println!("cargo:rustc-env=id={}", identity_str);
 
     // SHUFFLE BUILD
-    let mut fields = ["username".to_string(),
+    let mut fields = [
+        "username".to_string(),
         "secret_with_timestamp".to_string(),
         "build_time".to_string(),
         "time_expire".to_string(),
         "build_rand".to_string(),
         "token_id".to_string(),
-        "hk".to_string()];
+        "hk".to_string(),
+    ];
 
     let mut shuffle_rng = ChaCha8Rng::seed_from_u64(build_seed);
     fields.shuffle(&mut shuffle_rng);
@@ -147,8 +149,7 @@ fn is_yanked_version(version: &str) -> bool {
         }
     };
 
-    match data.get(version).and_then(|v| v.as_str()) {
-        Some("yank") => true,
-        _ => false,
-    }
+    data.get(version)
+        .and_then(|v| v.as_str())
+        .is_some_and(|v| v == "yank")
 }

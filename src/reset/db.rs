@@ -236,9 +236,10 @@ pub fn purge_expired() -> Result<u64, String> {
         for item in cursor.iter() {
             let (key, value) = item.map_err(|e| format!("Failed to read reset entry: {e}"))?;
             if let Ok(entry) = serde_json::from_slice::<ResetEntry>(value)
-                && entry.expires_at <= now {
-                    keys.push(key.to_vec());
-                }
+                && entry.expires_at <= now
+            {
+                keys.push(key.to_vec());
+            }
         }
         keys
     };

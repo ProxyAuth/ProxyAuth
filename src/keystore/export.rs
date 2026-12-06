@@ -76,7 +76,7 @@ pub fn export_as_file(config_path: Option<&str>) -> Result<()> {
     // Encrypted message containing the current build info, used as a
     // sanity check / handshake payload for instances importing this key.
     let path_data = format!("{}/data.pgp", dir);
-    encrypt(&cert, current.to_string().as_str(), &path_data)?;
+    encrypt(&cert, current.serialize().as_str(), &path_data)?;
 
     Ok(())
 }

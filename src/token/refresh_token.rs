@@ -300,17 +300,18 @@ pub async fn refresh_token_dispatch(
         ));
     }
     if let Some(rule) = vhost_route
-        && !rule.login_authorized(&user.username, &data.config) {
-            warn!(
-                "[{ip}] refresh denied for {}: not authorized on this vhost",
-                user.username
-            );
-            return Ok(error_response(
-                StatusCode::FORBIDDEN,
-                "access_denied",
-                "access denied",
-            ));
-        }
+        && !rule.login_authorized(&user.username, &data.config)
+    {
+        warn!(
+            "[{ip}] refresh denied for {}: not authorized on this vhost",
+            user.username
+        );
+        return Ok(error_response(
+            StatusCode::FORBIDDEN,
+            "access_denied",
+            "access denied",
+        ));
+    }
 
     let now = now_secs();
     let started_at = if session.data.session_started_at > 0 {

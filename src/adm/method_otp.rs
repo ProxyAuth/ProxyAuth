@@ -50,7 +50,7 @@ pub fn generate_totp_code(
     period: u64,
 ) -> Result<String, String> {
     let secret = decode_b32_nopad(secret_base32)?;
-    let totp = TOTP::new(algorithm, digits.try_into().unwrap(), 0, period, secret)
+    let totp = TOTP::new(algorithm, digits, 0, period, secret)
         .map_err(|e| format!("Error TOTP: {e:?}"))?;
 
     Ok(totp.generate(std::time::SystemTime::now()))
@@ -66,7 +66,7 @@ pub fn validate_totp_code(
     tolerance: i64,
 ) -> Result<bool, String> {
     let secret = decode_b32_nopad(secret_base32)?;
-    let totp = TOTP::new(algorithm, digits.try_into().unwrap(), 0, period, secret)
+    let totp = TOTP::new(algorithm, digits, 0, period, secret)
         .map_err(|e| format!("TOTP creation error: {e:?}"))?;
 
     let now = std::time::SystemTime::now()

@@ -81,7 +81,11 @@ pub fn update_build_info(input: &str) -> Result<(), String> {
 }
 
 impl BuildInfo {
-    pub fn to_string(&self) -> String {
+    /// Serializes the build info to its pipe-delimited form.
+    ///
+    /// Named `serialize` rather than `to_string` to avoid shadowing
+    /// the `ToString` trait method.
+    pub fn serialize(&self) -> String {
         format!(
             "{}|{}|{}|{}|{}|{}|{}|{}",
             self.version,

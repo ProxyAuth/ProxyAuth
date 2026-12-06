@@ -156,7 +156,6 @@ pub fn default_log() -> HashMap<String, String> {
 }
 
 pub fn default_cert() -> HashMap<String, String> {
-    
     HashMap::new()
 }
 
@@ -534,9 +533,10 @@ impl AppConfig {
         let db_index = index.checked_sub(self.users.len())?;
 
         if let Ok(revoked) = self.db_revoked.read()
-            && revoked.contains(&db_index) {
-                return None;
-            }
+            && revoked.contains(&db_index)
+        {
+            return None;
+        }
 
         self.db_users.read().ok()?.get(db_index).cloned()
     }
