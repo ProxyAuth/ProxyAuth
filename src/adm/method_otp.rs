@@ -14,7 +14,7 @@ pub fn generate_base32_secret(length: usize) -> String {
         .to_string()
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // used by src/adm/registry_otp.rs (clippy false positive)
 pub fn generate_otpauth_uri(
     label: &str,
     issuer: &str,
@@ -40,7 +40,7 @@ pub fn generate_otpauth_uri(
 
 // Used by the module's own tests; kept private but reachable from
 // `generate_totp_code`/`validate_totp_code` below.
-#[allow(dead_code)]
+#[allow(dead_code)] // used by this module's tests
 fn decode_b32_nopad(s: &str) -> Result<Vec<u8>, String> {
     let norm = s.trim().replace(' ', "").to_ascii_uppercase();
     base32_internal::decode_base32_result(&norm).map_err(|e| format!("Base32 decode error: {e}"))

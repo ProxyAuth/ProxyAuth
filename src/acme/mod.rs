@@ -43,7 +43,7 @@ impl ManagedVhost {
     /// is built, so that target's dead-code pass cannot see the use.
     /// Same situation as the two annotated functions in
     /// `network::proxy`.
-    #[allow(dead_code)]
+    #[allow(dead_code)] // used by this module's tests
     pub fn primary(&self) -> &str {
         self.names
             .first()

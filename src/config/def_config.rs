@@ -386,7 +386,7 @@ pub fn reassert_ownership(user: &str, group: Option<&str>) {
 /// someone intends to wire up; `allow(dead_code)` so its warning stops
 /// masking genuinely unused code. Delete it (and its tests) if that
 /// bootstrap flow isn't planned.
-#[allow(dead_code)]
+#[allow(dead_code)] // used by this module's tests
 pub async fn create_config(url: &str, path: &str) -> Result<(), Box<dyn std::error::Error>> {
     if Path::new(path).exists() {
         return Ok(());
