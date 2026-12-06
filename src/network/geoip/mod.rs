@@ -61,10 +61,10 @@ impl GeoInfo {
     /// All-`"-"` placeholder used when the store is unavailable.
     pub fn unknown() -> Self {
         Self {
-            asn: "-".to_string(),
-            asn_name: "-".to_string(),
-            city: "-".to_string(),
-            country: "-".to_string(),
+            asn: "-".into(),
+            asn_name: "-".into(),
+            city: "-".into(),
+            country: "-".into(),
         }
     }
 }
@@ -82,6 +82,21 @@ struct Store {
 }
 
 static STORE: OnceLock<Option<Store>> = OnceLock::new();
+
+/// Small bounded cache of recent GeoIP lookups, keyed by IP.
+///
+/// Clients repeat IPs constantly (same visitor making many requests);
+/// caching turns repeat lookups into a single hash-map hit instead of
+/// up to 33 (IPv4) / 129 (IPv6) LMDB gets plus a JSON parse. Bounded at
+/// 4096 entries with a simple "clear when full" policy — cheap, and the
+/// working set of active clients is usually far smaller.
+static LOOKUP_CACHE: OnceLock<dashmap::DashMap<std::net::IpAddr, std::sync::Arc<GeoInfo>>> =
+    OnceLock::new();
+const CACHE_MAX: usize = 4096;
+
+fn cache() -> &'static dashmap::DashMap<std::net::IpAddr, std::sync::Arc<GeoInfo>> {
+    LOOKUP_CACHE.get_or_init(dashmap::DashMap::new)
+}
 
 /// Opens (or creates) the local LMDB database at `path` and makes it
 /// available to [`lookup`]. Called once at startup when the `geoip`
@@ -139,12 +154,6 @@ fn store() -> Option<&'static Store> {
     STORE.get().and_then(|o| o.as_ref())
 }
 
-/// Returns the local LMDB environment, if opened (used by the sync
-/// task to import downloaded archives through the same environment).
-pub fn env() -> Option<&'static heed::Env> {
-    store().map(|s| &s.env)
-}
-
 /// Looks up an IP in the local database.
 ///
 /// Strategy: probe exact binary prefix keys `[family, prefix_len,
@@ -152,11 +161,28 @@ pub fn env() -> Option<&'static heed::Env> {
 /// default route (33 probes for IPv4, 129 for IPv6 — cheap exact gets
 /// on an mmap'd B-tree). The first hit is the longest matching prefix.
 /// The ASN name is resolved through the `asns` table.
-pub fn lookup(ip: IpAddr) -> GeoInfo {
+///
+/// Returns an `Arc` so cached results are shared with zero cloning;
+/// field access via `geo.asn` etc. derefs transparently.
+pub fn lookup(ip: IpAddr) -> std::sync::Arc<GeoInfo> {
+    // Fast path: cached lookup for repeat IPs (shared Arc, no clone).
+    if let Some(cached) = cache().get(&ip) {
+        return std::sync::Arc::clone(&cached);
+    }
+
     let Some(s) = store() else {
-        return GeoInfo::unknown();
+        return std::sync::Arc::new(GeoInfo::unknown());
     };
-    lookup_in(s, ip)
+    let info = lookup_in(s, ip);
+
+    // Populate the cache (bounded: clear when full).
+    let entry = std::sync::Arc::new(info);
+    if cache().len() >= CACHE_MAX {
+        cache().clear();
+    }
+    cache().insert(ip, std::sync::Arc::clone(&entry));
+
+    entry
 }
 
 /// Same as [`lookup`] but against an explicit store — used by tests

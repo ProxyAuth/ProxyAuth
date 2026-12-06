@@ -295,6 +295,9 @@ pub struct RequiredFields {
     pub host: bool,
     pub cpu_usage: bool,
     pub memory_usage: bool,
+    /// True when any `[geo_*]` field is present in the compiled format;
+    /// gates the per-request GeoIP lookup in `emit`.
+    pub geo: bool,
 }
 
 static REQUIRED: OnceLock<RequiredFields> = OnceLock::new();
@@ -626,6 +629,9 @@ pub fn init(config: &AppConfig) {
                 Field::Host => req.host = true,
                 Field::CpuUsage => req.cpu_usage = true,
                 Field::MemoryUsage => req.memory_usage = true,
+                Field::GeoAsn | Field::GeoAsnName | Field::GeoCity | Field::GeoCountry => {
+                    req.geo = true
+                }
                 _ => {}
             }
         }
@@ -921,6 +927,13 @@ fn emit(
     // Roughly the length of a rendered line, to avoid regrowing.
     let mut line = String::with_capacity(160);
 
+    // Compute the GeoIP lookup once per request, only if any geo field is present.
+    let geo = if required_fields().geo {
+        super::geoip::lookup(c.ip.parse().unwrap_or(std::net::IpAddr::from([0, 0, 0, 0])))
+    } else {
+        std::sync::Arc::new(super::geoip::GeoInfo::unknown())
+    };
+
     for seg in segments {
         match seg {
             Segment::Literal(s) => line.push_str(s),
@@ -967,30 +980,10 @@ fn emit(
                     line.push_str(ctx.and_then(|c| c.error_detail.as_deref()).unwrap_or("-"))
                 }
                 Field::Time => push_local_time(&mut line),
-                Field::GeoAsn => {
-                    let geo = super::geoip::lookup(
-                        c.ip.parse().unwrap_or(std::net::IpAddr::from([0, 0, 0, 0])),
-                    );
-                    line.push_str(&geo.asn);
-                }
-                Field::GeoAsnName => {
-                    let geo = super::geoip::lookup(
-                        c.ip.parse().unwrap_or(std::net::IpAddr::from([0, 0, 0, 0])),
-                    );
-                    line.push_str(&geo.asn_name);
-                }
-                Field::GeoCity => {
-                    let geo = super::geoip::lookup(
-                        c.ip.parse().unwrap_or(std::net::IpAddr::from([0, 0, 0, 0])),
-                    );
-                    line.push_str(&geo.city);
-                }
-                Field::GeoCountry => {
-                    let geo = super::geoip::lookup(
-                        c.ip.parse().unwrap_or(std::net::IpAddr::from([0, 0, 0, 0])),
-                    );
-                    line.push_str(&geo.country);
-                }
+                Field::GeoAsn => line.push_str(&geo.asn),
+                Field::GeoAsnName => line.push_str(&geo.asn_name),
+                Field::GeoCity => line.push_str(&geo.city),
+                Field::GeoCountry => line.push_str(&geo.country),
             },
         }
     }
