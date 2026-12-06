@@ -116,6 +116,10 @@ pub fn import_archive(
         let dbi = env
             .create_database::<heed::types::Bytes, heed::types::Bytes>(&mut txn, Some(&table_name))
             .map_err(db_err)?;
+        // Mirror the remote database exactly: purge stale local entries
+        // (prefixes removed upstream) before re-importing. Same
+        // transaction, so readers never see a half-replaced table.
+        dbi.clear(&mut txn).map_err(db_err)?;
         let mut count: u64 = 0;
         loop {
             let k_len = plain.read_u32()?;

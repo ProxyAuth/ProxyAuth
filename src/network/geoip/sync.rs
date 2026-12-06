@@ -55,9 +55,6 @@ pub fn spawn_sync_task(config: &AppConfig) {
     tokio::spawn(async move {
         info!(interval_secs, url, "GeoIP: background sync task started");
 
-        // Initial delay to let the application start up.
-        tokio::time::sleep(Duration::from_secs(5)).await;
-
         let mut last_version: Option<u64> = None;
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(300))
@@ -65,8 +62,6 @@ pub fn spawn_sync_task(config: &AppConfig) {
             .expect("reqwest client build failed");
 
         loop {
-            tokio::time::sleep(Duration::from_secs(interval_secs)).await;
-
             // Check the remote version.
             let version_url_ref = version_url.as_deref().unwrap_or("/");
             let remote_version = match fetch_version(&client, version_url_ref).await {
@@ -106,6 +101,11 @@ pub fn spawn_sync_task(config: &AppConfig) {
                     error!(error = %e, "GeoIP: download/import failed");
                 }
             }
+
+            // Sleep AFTER the check so the first check runs promptly at
+            // startup (fresh installs populate their base right away),
+            // then at the configured interval thereafter.
+            tokio::time::sleep(Duration::from_secs(interval_secs)).await;
         }
     });
 }
