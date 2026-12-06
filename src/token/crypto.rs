@@ -23,7 +23,7 @@ const HKDF_INFO_PW: &[u8] = b"encrypt_base64.password.v1";
 // password-based helper pair below, which is unrelated to session
 // tokens and has no equivalent in the library.
 
-#[allow(dead_code)]
+#[allow(dead_code)] // used by tests/tests_token/crypto.rs
 pub fn encrypt_base64(message: &str, password: &str) -> String {
     let mut salt = [0u8; 16];
     getrandom::fill(&mut salt).expect("OS CSPRNG unavailable");
@@ -58,7 +58,7 @@ pub fn encrypt_base64(message: &str, password: &str) -> String {
     general_purpose::standard_encode(&out)
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // used by tests/tests_token/crypto.rs
 pub fn decrypt_base64(encoded: &str, password: &str) -> String {
     let data = general_purpose::standard_decode(encoded);
 

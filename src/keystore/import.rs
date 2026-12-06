@@ -82,7 +82,7 @@ pub fn decrypt_keystore(import_dir_opt: Option<&Path>) -> Result<Option<String>>
 /// PKESK packets can be matched to the right secret key.
 struct Helper<'a> {
     keys: HashMap<KeyID, (Arc<Cert>, KeyPair)>,
-    #[allow(dead_code)]
+    #[allow(dead_code)] // stored for future use; currently unused
     policy: &'a dyn Policy,
 }
 

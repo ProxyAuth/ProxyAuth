@@ -407,7 +407,7 @@ async fn watch_cert_key(
     Ok(())
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // public API for future use; currently unused
 pub fn check_port(addr: &str) -> bool {
     TcpListener::bind(addr).is_ok()
 }

@@ -44,7 +44,7 @@ impl CoreUsage {
 
     /// The computation the page performs, for a given number of cores (the
     /// JavaScript does the same; used for tests and documentation).
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code))] // used by tests/tests_network/antibot.rs
     pub fn threads(self, cores: u32) -> u32 {
         match self {
             CoreUsage::Full => cores.max(1),

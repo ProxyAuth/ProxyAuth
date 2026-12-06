@@ -31,13 +31,13 @@ impl IpNet {
     }
 
     /// Returns the IP address of the network
-    #[allow(dead_code)]
+    #[allow(dead_code)] // used by this module's tests
     pub fn ip(&self) -> IpAddr {
         self.ip
     }
 
     /// Returns the prefix length
-    #[allow(dead_code)]
+    #[allow(dead_code)] // used by this module's tests
     pub fn prefix_len(&self) -> u8 {
         self.prefix_len
     }
@@ -88,7 +88,7 @@ impl IpNet {
     }
 
     /// Converts to CIDR notation.
-    #[allow(dead_code)]
+    #[allow(dead_code)] // used by this module's tests
     #[allow(clippy::wrong_self_convention)]
     pub fn to_string_cidr(&self) -> String {
         format!("{}/{}", self.ip, self.prefix_len)

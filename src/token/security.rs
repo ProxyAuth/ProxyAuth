@@ -50,7 +50,7 @@ pub fn get_build_epochdate() -> i64 {
 ///
 /// The vault folds the raw epoch in, not this; only the integration
 /// tests call this one, and a library build cannot see those call sites.
-#[allow(dead_code)]
+#[allow(dead_code)] // used by tests/tests_token/security.rs
 pub fn get_build_datetime() -> Timestamp {
     // The build epoch is a random value (0..999_999_999_999) used as a
     // secret seed, not a real timestamp. Clamp to jiff's valid range so
@@ -65,7 +65,7 @@ pub fn get_build_hk() -> String {
     get_build.build_hk
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // used by tests/tests_token/security.rs
 pub fn format_long_date(seconds: u128) -> String {
     let seconds_per_year = 31_557_600u128;
     let year = seconds / seconds_per_year;

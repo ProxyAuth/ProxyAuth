@@ -13,7 +13,7 @@ pub struct RevokeRequest {
     /// Accepted for compatibility, ignored: the record is kept exactly as
     /// long as the token could still be valid (`now +
     /// token_expiry_seconds`), and the token is refused immediately.
-    #[allow(dead_code)]
+    #[allow(dead_code)] // accepted for API compatibility, never read
     pub exp: Option<u64>,
 }
 

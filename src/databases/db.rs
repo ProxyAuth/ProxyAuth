@@ -1065,7 +1065,7 @@ fn exec_simple(conn: &mut DbConnection, sql: &str) -> Result<(), String> {
 #[derive(QueryableByName)]
 struct ExistsRow {
     #[diesel(sql_type = BigInt)]
-    #[allow(dead_code)]
+    #[allow(dead_code)] // queried but only checked for presence, value never read
     id: i64,
 }
 
@@ -1449,7 +1449,7 @@ pub fn purge_deletion_log(conn: &mut DbConnection, retention_secs: i64) -> Resul
 /// message. Kept as public API for a future caller that just wants
 /// "delete this user" in one call without that level of control (e.g.
 /// an eventual admin HTTP endpoint).
-#[allow(dead_code)]
+#[allow(dead_code)] // public API for future use
 pub fn mark_user_deleted_in_config(cfg: &DatabaseConfig, username: &str) -> Result<(), String> {
     with_connection(cfg, |conn| {
         ensure_schema(conn)?;

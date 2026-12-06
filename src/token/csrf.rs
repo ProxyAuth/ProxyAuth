@@ -93,7 +93,7 @@ impl IntoStdDuration for time::Duration {
     }
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // used by tests/tests_token/csrf.rs
 pub fn spawn_csrf_purger_for_tests(store: CsrfNonceStore, period: impl IntoStdDuration) {
     let period_std: std::time::Duration = period.into_std();
 
@@ -120,7 +120,7 @@ pub fn spawn_csrf_purger_for_tests(store: CsrfNonceStore, period: impl IntoStdDu
     }
 }
 
-#[allow(dead_code)]
+#[allow(dead_code)] // used by tests/tests_token/csrf.rs
 pub fn spawn_csrf_purger_for_tests_with_notify(
     store: CsrfNonceStore,
     period: std::time::Duration,
@@ -164,12 +164,12 @@ fn purge_and_count(store: &CsrfNonceStore) -> usize {
 }
 
 impl CsrfNonceStore {
-    #[allow(dead_code)]
+    #[allow(dead_code)] // used by tests/tests_token/csrf.rs
     pub fn clear_for_tests(&self) {
         self.used.clear();
     }
 
-    #[allow(dead_code)]
+    #[allow(dead_code)] // used by tests/tests_token/csrf.rs
     pub fn insert_expired_for_tests(&self, key: &str) {
         use time::Duration;
         use time::OffsetDateTime;

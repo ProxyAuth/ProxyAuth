@@ -288,7 +288,7 @@ pub fn find_user_email(users: &[User], username: &str) -> Option<String> {
 /// future direct-password-check use cases, e.g. requiring the old
 /// password too) — verifies a plaintext password against a stored
 /// Argon2 hash, resolving any live override first.
-#[allow(dead_code)]
+#[allow(dead_code)] // public API for future use; currently unused
 pub fn verify_current_password(state: &AppState, user: &User, plaintext: &str) -> bool {
     let hash = resolve_password_override(state, &user.username, &user.password);
     verify_password(plaintext, &hash)

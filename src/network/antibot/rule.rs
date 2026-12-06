@@ -734,7 +734,7 @@ pub fn challenge_for(
 }
 
 /// Does the hash start with `difficulty` hex zeros?
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code))] // used by tests/tests_network/antibot.rs
 pub fn meets_difficulty(hash: &[u8], difficulty: u8) -> bool {
     let full = usize::from(difficulty / 2);
     hash.len() > full
