@@ -944,15 +944,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    let redirect_protect_url_ips: Arc<
-        DashMap<
-            String,
-            (
-                Vec<crate::network::ipnet::IpNet>,
-                Vec<crate::network::ipnet::IpNet>,
-            ),
-        >,
-    > = Arc::new(DashMap::new());
+    let redirect_protect_url_ips: crate::config::config::UrlIpLists = Arc::new(DashMap::new());
     let any_redirect_protect_urls = routes.routes.iter().any(|r| {
         r.redirect_protect
             .as_ref()

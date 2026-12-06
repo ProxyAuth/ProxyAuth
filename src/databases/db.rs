@@ -655,14 +655,17 @@ fn ensure_schema_inner(conn: &mut DbConnection) -> Result<(), String> {
 /// rows (queries joined in memory — keeps the raw SQL portable across
 /// both backends without relying on backend-specific aggregate functions
 /// like `string_agg`/`GROUP_CONCAT`).
+/// The five row-batches loaded together by [`load_users`].
+type UserRowBatch = (
+    Vec<DbUserRow>,
+    Vec<UserIdValueRow>,
+    Vec<UserIdValueRow>,
+    Vec<UserIdValueRow>,
+    Vec<UserEmailRow>,
+);
+
 pub fn load_users(conn: &mut DbConnection) -> Result<Vec<User>, String> {
-    let (user_rows, allow_rows, role_rows, group_rows, email_rows): (
-        Vec<DbUserRow>,
-        Vec<UserIdValueRow>,
-        Vec<UserIdValueRow>,
-        Vec<UserIdValueRow>,
-        Vec<UserEmailRow>,
-    ) = match conn {
+    let (user_rows, allow_rows, role_rows, group_rows, email_rows): UserRowBatch = match conn {
         DbConnection::Postgres(c) => (
             sql_query("SELECT id, username, password, otpkey, must_change_password FROM users WHERE deleted = FALSE")
             .load(c)

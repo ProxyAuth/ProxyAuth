@@ -23,8 +23,26 @@ mod tests {
     use bytes::Bytes;
     use proxyauth::config::config::{AllowRegexCfg, RegexCondCfg, RouteRule};
     use proxyauth::hyper_web::{http::Method, http::header, test, test::TestRequest};
+    use proxyauth::token::security::CondMatchCtx;
     use regex::Regex;
     use serde_json::json;
+
+    /// Empty query map used by the test helper below.
+    static EMPTY_QUERY: std::sync::OnceLock<std::collections::HashMap<String, Vec<String>>> =
+        std::sync::OnceLock::new();
+
+    /// Builds a [`CondMatchCtx`] with sensible defaults for tests.
+    fn ctx<'a>(method: &'a Method, path: &'a str) -> CondMatchCtx<'a> {
+        CondMatchCtx {
+            method,
+            path,
+            headers: proxyauth::hyper_web::http::header::HeaderMap::new(),
+            query: EMPTY_QUERY.get_or_init(std::collections::HashMap::new),
+            body_utf8: None,
+            body_json: None,
+            content_type_lower: "",
+        }
+    }
 
     // ---------- parse_query_map ----------------------------------------------
 
@@ -237,16 +255,7 @@ mod tests {
             re: Regex::new("^/api/admin$").unwrap(),
         };
 
-        let ok = cond_matches_strict(
-            &cond,
-            &Method::GET,
-            &canon,
-            proxyauth::hyper_web::http::header::HeaderMap::new(),
-            &std::collections::HashMap::new(),
-            None,
-            None,
-            "",
-        );
+        let ok = cond_matches_strict(&cond, ctx(&Method::GET, &canon));
         assert!(ok);
     }
 
@@ -257,26 +266,8 @@ mod tests {
         let cond = RegexCond::Method {
             re: Regex::new("^POST$").unwrap(),
         };
-        assert!(cond_matches_strict(
-            &cond,
-            &Method::POST,
-            "/",
-            proxyauth::hyper_web::http::header::HeaderMap::new(),
-            &std::collections::HashMap::new(),
-            None,
-            None,
-            ""
-        ));
-        assert!(!cond_matches_strict(
-            &cond,
-            &Method::GET,
-            "/",
-            proxyauth::hyper_web::http::header::HeaderMap::new(),
-            &std::collections::HashMap::new(),
-            None,
-            None,
-            ""
-        ));
+        assert!(cond_matches_strict(&cond, ctx(&Method::POST, "/")));
+        assert!(!cond_matches_strict(&cond, ctx(&Method::GET, "/")));
     }
 
     // ---------- Header -------------------------------------------------------
@@ -295,13 +286,10 @@ mod tests {
         };
         assert!(cond_matches_strict(
             &cond_ok,
-            &Method::GET,
-            "/",
-            req.headers().clone(),
-            &std::collections::HashMap::new(),
-            None,
-            None,
-            ""
+            CondMatchCtx {
+                headers: req.headers().clone(),
+                ..ctx(&Method::GET, "/")
+            }
         ));
 
         let req_bad = TestRequest::default()
@@ -311,13 +299,10 @@ mod tests {
 
         assert!(!cond_matches_strict(
             &cond_ok,
-            &Method::GET,
-            "/",
-            req_bad.headers().clone(),
-            &std::collections::HashMap::new(),
-            None,
-            None,
-            ""
+            CondMatchCtx {
+                headers: req_bad.headers().clone(),
+                ..ctx(&Method::GET, "/")
+            }
         ));
 
         let cond_name_missing = RegexCond::Header {
@@ -326,13 +311,10 @@ mod tests {
         };
         assert!(!cond_matches_strict(
             &cond_name_missing,
-            &Method::GET,
-            "/",
-            req.headers().clone(),
-            &std::collections::HashMap::new(),
-            None,
-            None,
-            ""
+            CondMatchCtx {
+                headers: req.headers().clone(),
+                ..ctx(&Method::GET, "/")
+            }
         ));
     }
 
@@ -348,13 +330,10 @@ mod tests {
         };
         assert!(cond_matches_strict(
             &cond_ok,
-            &Method::GET,
-            "/",
-            proxyauth::hyper_web::http::header::HeaderMap::new(),
-            &q,
-            None,
-            None,
-            ""
+            CondMatchCtx {
+                query: &q,
+                ..ctx(&Method::GET, "/")
+            }
         ));
 
         let cond_bad = RegexCond::Query {
@@ -363,13 +342,10 @@ mod tests {
         };
         assert!(!cond_matches_strict(
             &cond_bad,
-            &Method::GET,
-            "/",
-            proxyauth::hyper_web::http::header::HeaderMap::new(),
-            &q,
-            None,
-            None,
-            ""
+            CondMatchCtx {
+                query: &q,
+                ..ctx(&Method::GET, "/")
+            }
         ));
 
         let cond_missing = RegexCond::Query {
@@ -378,13 +354,10 @@ mod tests {
         };
         assert!(!cond_matches_strict(
             &cond_missing,
-            &Method::GET,
-            "/",
-            proxyauth::hyper_web::http::header::HeaderMap::new(),
-            &q,
-            None,
-            None,
-            ""
+            CondMatchCtx {
+                query: &q,
+                ..ctx(&Method::GET, "/")
+            }
         ));
     }
 
@@ -397,23 +370,19 @@ mod tests {
         };
         assert!(cond_matches_strict(
             &cond,
-            &Method::POST,
-            "/",
-            proxyauth::hyper_web::http::header::HeaderMap::new(),
-            &std::collections::HashMap::new(),
-            Some("hello world"),
-            None,
-            "text/plain"
+            CondMatchCtx {
+                body_utf8: Some("hello world"),
+                content_type_lower: "text/plain",
+                ..ctx(&Method::POST, "/")
+            }
         ));
         assert!(!cond_matches_strict(
             &cond,
-            &Method::POST,
-            "/",
-            proxyauth::hyper_web::http::header::HeaderMap::new(),
-            &std::collections::HashMap::new(),
-            Some("hello  WORLD"),
-            None,
-            "text/plain"
+            CondMatchCtx {
+                body_utf8: Some("hello  WORLD"),
+                content_type_lower: "text/plain",
+                ..ctx(&Method::POST, "/")
+            }
         ));
     }
 
@@ -442,25 +411,23 @@ mod tests {
         for cond in [&c_role, &c_num, &c_bool] {
             assert!(cond_matches_strict(
                 cond,
-                &Method::POST,
-                "/",
-                proxyauth::hyper_web::http::header::HeaderMap::new(),
-                &std::collections::HashMap::new(),
-                body_utf8,
-                body_json.as_ref(),
-                "application/json"
+                CondMatchCtx {
+                    body_utf8,
+                    body_json: body_json.as_ref(),
+                    content_type_lower: "application/json",
+                    ..ctx(&Method::POST, "/")
+                }
             ));
         }
 
         assert!(!cond_matches_strict(
             &c_role,
-            &Method::POST,
-            "/",
-            proxyauth::hyper_web::http::header::HeaderMap::new(),
-            &std::collections::HashMap::new(),
-            body_utf8,
-            body_json.as_ref(),
-            "text/plain"
+            CondMatchCtx {
+                body_utf8,
+                body_json: body_json.as_ref(),
+                content_type_lower: "text/plain",
+                ..ctx(&Method::POST, "/")
+            }
         ));
 
         let c_missing = RegexCond::BodyJson {
@@ -469,13 +436,12 @@ mod tests {
         };
         assert!(!cond_matches_strict(
             &c_missing,
-            &Method::POST,
-            "/",
-            proxyauth::hyper_web::http::header::HeaderMap::new(),
-            &std::collections::HashMap::new(),
-            body_utf8,
-            body_json.as_ref(),
-            "application/json"
+            CondMatchCtx {
+                body_utf8,
+                body_json: body_json.as_ref(),
+                content_type_lower: "application/json",
+                ..ctx(&Method::POST, "/")
+            }
         ));
     }
 

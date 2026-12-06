@@ -492,6 +492,7 @@ impl VhostLogWriter {
     /// Creates an empty writer map.  Actual files are opened lazily on
     /// first write so that per-route `log_file` values from
     /// `routes.yml` don't all need to be known at startup.
+    #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         Self {
             files: std::sync::RwLock::new(HashMap::new()),

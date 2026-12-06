@@ -643,13 +643,15 @@ pub fn apply_filters_regex_allow_only(
     let ok = compiled.allow.iter().all(|cond| {
         cond_matches_strict(
             cond,
-            method,
-            &path_canon,
-            req.headers().clone(),
-            &query,
-            body_utf8,
-            body_json.as_ref(),
-            &ct,
+            CondMatchCtx {
+                method,
+                path: &path_canon,
+                headers: req.headers().clone(),
+                query: &query,
+                body_utf8,
+                body_json: body_json.as_ref(),
+                content_type_lower: &ct,
+            },
         )
     });
 
@@ -660,16 +662,28 @@ pub fn apply_filters_regex_allow_only(
     }
 }
 
-pub fn cond_matches_strict(
-    cond: &RegexCond,
-    method: &crate::hyper_web::http::Method,
-    path: &str,
-    headers: HeaderMap,
-    query: &std::collections::HashMap<String, Vec<String>>,
-    body_utf8: Option<&str>,
-    body_json: Option<&JsonValue>,
-    content_type_lower: &str,
-) -> bool {
+/// Request context passed to [`cond_matches_strict`], grouped to keep
+/// the signature small.
+pub struct CondMatchCtx<'a> {
+    pub method: &'a crate::hyper_web::http::Method,
+    pub path: &'a str,
+    pub headers: HeaderMap,
+    pub query: &'a std::collections::HashMap<String, Vec<String>>,
+    pub body_utf8: Option<&'a str>,
+    pub body_json: Option<&'a JsonValue>,
+    pub content_type_lower: &'a str,
+}
+
+pub fn cond_matches_strict(cond: &RegexCond, ctx: CondMatchCtx<'_>) -> bool {
+    let CondMatchCtx {
+        method,
+        path,
+        headers,
+        query,
+        body_utf8,
+        body_json,
+        content_type_lower,
+    } = ctx;
     match cond {
         RegexCond::Method { re } => re.is_match(method.as_str()),
         RegexCond::Path { re } => re.is_match(path),

@@ -87,8 +87,9 @@ impl IpNet {
         (net & mask) == (ip & mask)
     }
 
-    /// Convertit en notation CIDR
+    /// Converts to CIDR notation.
     #[allow(dead_code)]
+    #[allow(clippy::wrong_self_convention)]
     pub fn to_string_cidr(&self) -> String {
         format!("{}/{}", self.ip, self.prefix_len)
     }

@@ -22,6 +22,10 @@ use super::route_rules::{AcmeConfig, CompressionConfig, LoggingConfig};
 use super::route_rules::{BlakegateEndpoint, IpBlocklistSource};
 use super::runtime::deserialize_log_map;
 use super::users_db::{DatabaseConfig, RouteConfig, User};
+
+/// Per-URL IP allow/deny lists used by redirect protection.
+pub type UrlIpLists = Arc<DashMap<String, (Vec<IpNet>, Vec<IpNet>)>>;
+
 #[derive(Debug, Deserialize, Default)]
 pub struct AppConfig {
     pub token_expiry_seconds: i64,
@@ -546,7 +550,7 @@ pub struct AppState {
     /// own per-key-update shape, lets one route's refresh land without
     /// waiting on or blocking every other route's. A route with neither
     /// field configured simply never gets an entry here at all.
-    pub redirect_protect_url_ips: Arc<DashMap<String, (Vec<IpNet>, Vec<IpNet>)>>,
+    pub redirect_protect_url_ips: UrlIpLists,
 
     /// Hot-reloadable overlay for per-user TOTP secrets. `AppState.config`
     /// is an immutable `Arc<AppConfig>` snapshot loaded once at startup —

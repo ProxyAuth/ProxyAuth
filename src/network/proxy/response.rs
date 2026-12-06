@@ -3,7 +3,7 @@ use super::client::{
     check_static_auth, refresh_on_public_route, serve_static_file, validate_and_refresh,
 };
 use super::headers::{
-    ResponseBody, UpstreamFailure, body_to_stream, check_backend_session, client_ip,
+    ResponseBody, SessionCheck, UpstreamFailure, body_to_stream, check_backend_session, client_ip,
     incoming_to_boxbody, inject_header, is_hop_by_hop_header, is_secure_request,
     resolve_redirect_protect_response, strips_upstream_accept_encoding, upstream_failure,
     widen_boxbody,
@@ -213,16 +213,16 @@ pub async fn global_proxy_inner(
             if !pp.hidden_blocks.is_empty() {
                 continue;
             }
-            let session_valid = check_backend_session(
-                &rule.target,
-                &pp.check_path,
-                pp.type_return,
-                pp.expected_status,
-                pp.expected_field.as_deref(),
-                pp.expected_value.as_deref(),
-                &req,
-                &data,
-            )
+            let session_valid = check_backend_session(SessionCheck {
+                target: &rule.target,
+                check_path: &pp.check_path,
+                type_return: pp.type_return,
+                expected_status: pp.expected_status,
+                expected_field: pp.expected_field.as_deref(),
+                expected_value: pp.expected_value.as_deref(),
+                req: &req,
+                data: &data,
+            })
             .await;
             if !session_valid {
                 if let Some(location) = &rp.redirect_url {

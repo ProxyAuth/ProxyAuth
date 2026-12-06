@@ -159,22 +159,29 @@ impl TestRequest {
         (req, Payload::new(Body::from(self.payload)))
     }
 
+    // These `to_*` builders intentionally consume `self` (they move
+    // the request into the produced type); taking `&self` would force
+    // a clone. The clippy lint is silenced at the impl level.
+    #[allow(clippy::wrong_self_convention)]
     pub fn to_http_request(mut self) -> HttpRequest {
         let data = Rc::new(std::mem::take(&mut self.app_data));
         self.build(data).0
     }
 
+    #[allow(clippy::wrong_self_convention)]
     pub fn to_http_parts(mut self) -> (HttpRequest, Payload) {
         let data = Rc::new(std::mem::take(&mut self.app_data));
         self.build(data)
     }
 
+    #[allow(clippy::wrong_self_convention)]
     pub fn to_srv_request(mut self) -> ServiceRequest {
         let data = Rc::new(std::mem::take(&mut self.app_data));
         let (req, payload) = self.build(data);
         ServiceRequest::new(req, payload)
     }
 
+    #[allow(clippy::wrong_self_convention)]
     pub fn to_request(self) -> TestHttpRequest {
         TestHttpRequest { inner: self }
     }
