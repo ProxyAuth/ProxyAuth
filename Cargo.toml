@@ -41,7 +41,11 @@ serde_json = { version = "1.0.140", features = ["preserve_order"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 tracing-loki = { version = "0.2.6", default-features = false, features = ["rustls", "compat-0-2-1"] }
-jiff = { version = "1.0", features = ["serde"] }
+# `tzdb-bundle-always` embeds the IANA tz database in the binary, so
+# timezone handling never depends on the system's zoneinfo being
+# installed (minimal Alpine/Docker images ship without `tzdata`,
+# which made every token fail validation with "Your token is expired").
+jiff = { version = "1.0", features = ["serde", "tzdb-bundle-always"] }
 
 tokio = { version = "1", features = ["full"] }
 rand = { version = "0.10", features = ["chacha"] }
