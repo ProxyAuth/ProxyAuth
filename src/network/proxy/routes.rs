@@ -574,11 +574,10 @@ pub fn looks_like_api_call(req: &HttpRequest) -> bool {
         return true;
     }
 
-    if let Some(mode) = headers.get("sec-fetch-mode").and_then(|v| v.to_str().ok()) {
-        if !mode.eq_ignore_ascii_case("navigate") {
+    if let Some(mode) = headers.get("sec-fetch-mode").and_then(|v| v.to_str().ok())
+        && !mode.eq_ignore_ascii_case("navigate") {
             return true;
         }
-    }
 
     if let Some(accept) = headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()) {
         let accept = accept.to_ascii_lowercase();
@@ -700,7 +699,7 @@ pub async fn extract_username_for_tags(
             if !is_secure_request(req, &data.config) {
                 return None;
             }
-            crate::network::proxy::request_cookie(&req, "session_token").map(str::to_string)
+            crate::network::proxy::request_cookie(req, "session_token").map(str::to_string)
         })?;
 
     match crate::token::security::validate_token(&token, data, &data.config, ip).await {

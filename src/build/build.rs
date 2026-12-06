@@ -1,4 +1,3 @@
-use blake3;
 // rand 0.10: `RngCore` is called `Rng`, and the old `Rng` (convenience
 // methods) is called `RngExt`. `ChaCha8Rng` comes from `rand` via the
 // `chacha` feature, which avoids pulling in a second `rand_core` into
@@ -94,15 +93,13 @@ fn main() {
     println!("cargo:rustc-env=id={}", identity_str);
 
     // SHUFFLE BUILD
-    let mut fields = vec![
-        "username".to_string(),
+    let mut fields = ["username".to_string(),
         "secret_with_timestamp".to_string(),
         "build_time".to_string(),
         "time_expire".to_string(),
         "build_rand".to_string(),
         "token_id".to_string(),
-        "hk".to_string(),
-    ];
+        "hk".to_string()];
 
     let mut shuffle_rng = ChaCha8Rng::seed_from_u64(build_seed);
     fields.shuffle(&mut shuffle_rng);

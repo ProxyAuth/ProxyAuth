@@ -98,8 +98,8 @@ pub fn is_trusted_ip(ip: &IpAddr, config: &AppConfig) -> bool {
     match &config.trust_proxy_forward_for {
         None => false,
         Some(trusted) => trusted.iter().any(|entry| {
-            entry.parse::<IpAddr>().map_or(false, |t| &t == ip)
-                || entry.parse::<IpNet>().map_or(false, |net| net.contains(ip))
+            entry.parse::<IpAddr>().is_ok_and(|t| &t == ip)
+                || entry.parse::<IpNet>().is_ok_and(|net| net.contains(ip))
         }),
     }
 }

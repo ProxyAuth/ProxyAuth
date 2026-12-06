@@ -1153,12 +1153,11 @@ fn strip_body_for_head(res: &mut super::response::HttpResponse) {
     let body = res.take_body();
     let status = res.status().as_u16();
     let may_have_length = !(status < 200 || status == 204 || status == 304);
-    if may_have_length && !res.headers().contains_key(header::CONTENT_LENGTH) {
-        if let super::body::BodySize::Sized(n) = body.size() {
+    if may_have_length && !res.headers().contains_key(header::CONTENT_LENGTH)
+        && let super::body::BodySize::Sized(n) = body.size() {
             res.headers_mut()
                 .insert(header::CONTENT_LENGTH, HeaderValue::from(n));
         }
-    }
     // `body` (possibly a stream from the backend) is dropped here.
 }
 
@@ -1166,13 +1165,11 @@ fn normalize_uri(uri: Uri, version: Version, headers: &mut http::HeaderMap) -> U
     if uri.authority().is_none() {
         return uri;
     }
-    if version == Version::HTTP_2 && !headers.contains_key(header::HOST) {
-        if let Some(auth) = uri.authority() {
-            if let Ok(v) = HeaderValue::from_str(auth.as_str()) {
+    if version == Version::HTTP_2 && !headers.contains_key(header::HOST)
+        && let Some(auth) = uri.authority()
+            && let Ok(v) = HeaderValue::from_str(auth.as_str()) {
                 headers.insert(header::HOST, v);
             }
-        }
-    }
     match uri.path_and_query() {
         Some(pq) => Uri::builder()
             .path_and_query(pq.clone())

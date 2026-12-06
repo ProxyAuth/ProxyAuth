@@ -215,12 +215,11 @@ pub fn ensure_run_user_exists(username: &str, groupname: Option<&str>) -> io::Re
         );
         std::process::exit(1);
     }
-    if let Some(group) = groupname {
-        if Group::from_name(group)?.is_none() {
+    if let Some(group) = groupname
+        && Group::from_name(group)?.is_none() {
             eprintln!("run_group is set to '{group}' but no such system group exists.");
             std::process::exit(1);
         }
-    }
     println!("run_user '{username}' verified.");
     Ok(())
 }
@@ -401,11 +400,10 @@ pub async fn create_config(url: &str, path: &str) -> Result<(), Box<dyn std::err
 
     let content = response.bytes().await?;
 
-    if let Some(parent) = Path::new(path).parent() {
-        if !parent.exists() {
+    if let Some(parent) = Path::new(path).parent()
+        && !parent.exists() {
             fs::create_dir_all(parent)?;
         }
-    }
 
     let mut file = fs::File::create(path)?;
     file.write_all(&content)?;
@@ -553,11 +551,10 @@ pub fn create_default_file(path: &str, content: &str) -> io::Result<()> {
 
     println!("Config file {} not found. Creating default file...", path);
 
-    if let Some(parent) = Path::new(path).parent() {
-        if !parent.exists() {
+    if let Some(parent) = Path::new(path).parent()
+        && !parent.exists() {
             fs::create_dir_all(parent)?;
         }
-    }
 
     let mut file = fs::File::create(path)?;
     file.write_all(content.as_bytes())?;

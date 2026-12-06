@@ -96,11 +96,10 @@ impl<'a> MakeWriter<'a> for ProxyAuthFileMakeWriter {
 /// Safe to call even if no "local"-transport log line was ever written
 /// (the `OnceLock` is simply still empty).
 pub fn flush_proxyauth_log() {
-    if let Some(lock) = PROXYAUTH_LOG_FILE.get() {
-        if let Ok(mut w) = lock.lock() {
+    if let Some(lock) = PROXYAUTH_LOG_FILE.get()
+        && let Ok(mut w) = lock.lock() {
             let _ = w.flush();
         }
-    }
 }
 
 /// Periodic flush, same interval and reasoning as

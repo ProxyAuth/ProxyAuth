@@ -112,8 +112,8 @@ pub async fn global_proxy_inner(
     // Checked before anything else — including CORS preflight — so a
     // known-abusive IP never gets any response beyond a flat 403,
     // regardless of which route or method it's trying.
-    if let Some(ip) = client_ip(&req, &data.config) {
-        if data.ip_blocklist.load().iter().any(|net| net.contains(&ip)) {
+    if let Some(ip) = client_ip(&req, &data.config)
+        && data.ip_blocklist.load().iter().any(|net| net.contains(&ip)) {
             warn!(
                 "{} 403 {} {} — blocked by ip_blocklist",
                 ip,
@@ -124,7 +124,6 @@ pub async fn global_proxy_inner(
                 .append_header(("server", "ProxyAuth"))
                 .body("403 Forbidden"));
         }
-    }
 
     // ACME HTTP-01 challenge responses — checked ahead of everything
     // else (auth, CSRF, normal routing) so an in-flight certificate
@@ -133,8 +132,8 @@ pub async fn global_proxy_inner(
     // something for this exact (vhost, token) pair — see
     // `acme::challenge`'s module doc comment for why this is a
     // separate overlay rather than a real routes.yml entry.
-    if req.method() == crate::hyper_web::http::Method::GET {
-        if let Some(token) = crate::acme::challenge::extract_token(req.path()) {
+    if req.method() == crate::hyper_web::http::Method::GET
+        && let Some(token) = crate::acme::challenge::extract_token(req.path()) {
             let host = req.connection_info().host().to_string();
             let vhost = normalize_host(&host);
             if let Some(key_authorization) = crate::acme::challenge::lookup(&vhost, token) {
@@ -143,7 +142,6 @@ pub async fn global_proxy_inner(
                     .body(key_authorization));
             }
         }
-    }
 
     // `redirect_protect` — maintenance-mode gate, see
     // `RedirectProtectConfig`'s own doc comment for the full
@@ -153,8 +151,8 @@ pub async fn global_proxy_inner(
     // since a certificate renewal must never be blocked by this, and
     // a genuinely blocklisted IP should still just get a flat 403
     // rather than seeing a maintenance page.
-    if let Some(rule) = find_vhost_route(request_host(&req).as_deref(), &data.routes.routes) {
-        if let Some(rp) = &rule.redirect_protect {
+    if let Some(rule) = find_vhost_route(request_host(&req).as_deref(), &data.routes.routes)
+        && let Some(rp) = &rule.redirect_protect {
             // Fails *closed*: a visitor whose IP couldn't be
             // determined at all is treated the same as one that's
             // simply not on `allow_ip` — redirected, not let through.
@@ -234,7 +232,6 @@ pub async fn global_proxy_inner(
                 }
             }
         }
-    }
 
     // OIDC provider endpoints — same interception style as the ACME
     // block above, checked ahead of normal routing. Only matches on a
@@ -248,10 +245,10 @@ pub async fn global_proxy_inner(
     // session/browser involvement.
     if req.method() == crate::hyper_web::http::Method::GET {
         let path = req.path();
-        if path == "/.well-known/openid-configuration" || path == "/oidc/jwks.json" {
-            if let Some(host) = request_host(&req) {
-                if let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes) {
-                    if rule.oidc.is_some() {
+        if (path == "/.well-known/openid-configuration" || path == "/oidc/jwks.json")
+            && let Some(host) = request_host(&req)
+                && let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes)
+                    && rule.oidc.is_some() {
                         let issuer = format!("https://{host}");
                         let mut resp = if path == "/oidc/jwks.json" {
                             crate::proto::oidc_provider::discovery::jwks_handler()
@@ -261,18 +258,15 @@ pub async fn global_proxy_inner(
                         apply_custom_headers(&mut resp, rule);
                         return Ok(resp);
                     }
-                }
-            }
-        }
 
         // `/oidc/userinfo` — Bearer-token-only, no browser/session
         // involvement, so (unlike `/oidc/authorize`) it can be dispatched
         // inline here the same way discovery/JWKS are, rather than
         // needing its own block below.
-        if path == "/oidc/userinfo" {
-            if let Some(host) = request_host(&req) {
-                if let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes) {
-                    if rule.oidc.is_some() {
+        if path == "/oidc/userinfo"
+            && let Some(host) = request_host(&req)
+                && let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes)
+                    && rule.oidc.is_some() {
                         let mut resp = crate::proto::oidc_provider::userinfo::userinfo_handler(
                             req.clone(),
                             data.clone(),
@@ -281,16 +275,13 @@ pub async fn global_proxy_inner(
                         apply_custom_headers(&mut resp, rule);
                         return Ok(resp);
                     }
-                }
-            }
-        }
 
         // `/oidc/end-session` — RP-Initiated Logout, also Bearer/query-only,
         // no request body needed, dispatched inline the same way.
-        if path == "/oidc/end-session" {
-            if let Some(host) = request_host(&req) {
-                if let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes) {
-                    if rule.oidc.is_some() {
+        if path == "/oidc/end-session"
+            && let Some(host) = request_host(&req)
+                && let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes)
+                    && rule.oidc.is_some() {
                         let mut resp = crate::proto::oidc_provider::logout::end_session_handler(
                             req.clone(),
                             data.clone(),
@@ -299,9 +290,6 @@ pub async fn global_proxy_inner(
                         apply_custom_headers(&mut resp, rule);
                         return Ok(resp);
                     }
-                }
-            }
-        }
     }
 
     // `/oidc/authorize` needs the full request (query params, request
@@ -320,10 +308,9 @@ pub async fn global_proxy_inner(
     if req.path() == "/oidc/authorize"
         && (req.method() == crate::hyper_web::http::Method::GET
             || req.method() == crate::hyper_web::http::Method::POST)
-    {
-        if let Some(host) = request_host(&req) {
-            if let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes) {
-                if rule.oidc.is_some() {
+        && let Some(host) = request_host(&req)
+            && let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes)
+                && rule.oidc.is_some() {
                     let mut resp = crate::proto::oidc_provider::authorize::authorize_handler(
                         req.clone(),
                         body,
@@ -333,19 +320,16 @@ pub async fn global_proxy_inner(
                     apply_custom_headers(&mut resp, rule);
                     return Ok(resp);
                 }
-            }
-        }
-    }
 
     // `POST /token` — server-to-server, called by the relying party
     // directly (never via the browser), so there's no return_to/login
     // detour to consider here the way `/oidc/authorize` has. Same
     // oidc-configured-vhost gate as every other interception in this
     // block.
-    if req.method() == crate::hyper_web::http::Method::POST && req.path() == "/oidc/token" {
-        if let Some(host) = request_host(&req) {
-            if let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes) {
-                if rule.oidc.is_some() {
+    if req.method() == crate::hyper_web::http::Method::POST && req.path() == "/oidc/token"
+        && let Some(host) = request_host(&req)
+            && let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes)
+                && rule.oidc.is_some() {
                     let mut resp = crate::proto::oidc_provider::token::token_handler(
                         req.clone(),
                         body,
@@ -355,9 +339,6 @@ pub async fn global_proxy_inner(
                     apply_custom_headers(&mut resp, rule);
                     return Ok(resp);
                 }
-            }
-        }
-    }
 
     if req.method() == crate::hyper_web::http::Method::OPTIONS {
         // The OIDC provider's own discovery/JWKS documents are meant
@@ -371,10 +352,9 @@ pub async fn global_proxy_inner(
         // rejecting a genuinely legitimate preflight from any caller
         // whose origin wasn't explicitly listed — exactly the callers
         // these two endpoints exist to serve.
-        if req.path() == "/.well-known/openid-configuration" || req.path() == "/oidc/jwks.json" {
-            if let Some(rule) = find_vhost_route(request_host(&req).as_deref(), &data.routes.routes)
-            {
-                if rule.oidc.is_some() {
+        if (req.path() == "/.well-known/openid-configuration" || req.path() == "/oidc/jwks.json")
+            && let Some(rule) = find_vhost_route(request_host(&req).as_deref(), &data.routes.routes)
+                && rule.oidc.is_some() {
                     return Ok(HttpResponse::Ok()
                         .insert_header((header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"))
                         .insert_header((header::ACCESS_CONTROL_ALLOW_METHODS, "GET, OPTIONS"))
@@ -385,8 +365,6 @@ pub async fn global_proxy_inner(
                         .insert_header((header::ACCESS_CONTROL_MAX_AGE, "3600"))
                         .finish());
                 }
-            }
-        }
 
         let origin_header = req.headers().get(header::ORIGIN);
         let origin = origin_header.and_then(|v| v.to_str().ok());
@@ -502,15 +480,13 @@ pub async fn global_proxy_inner(
     // — and showed an error page to anyone with an expired cookie.
     // `is_login_page` still resolves to "/" when no login page is
     // configured, so the historical layout keeps its behaviour.
-    if early_session_cookie_enabled {
-        if is_login_page(path, early_vhost_route, &data.config) {
-            if let Some(resp) =
+    if early_session_cookie_enabled
+        && is_login_page(path, early_vhost_route, &data.config)
+            && let Some(resp) =
                 crate::token::auth::existing_session_response(&req, &data, &ip).await
             {
                 return Ok(resp);
             }
-        }
-    }
 
     data.stats.incr();
 
@@ -687,8 +663,7 @@ pub async fn proxy_with_proxy(
         && rule.csrf_enabled(&data.config)
         && rule.requires_csrf()
         && rule.oidc.is_none()
-    {
-        if !validate_csrf_token(req.method(), &req, &body, &data.config.secret) {
+        && !validate_csrf_token(req.method(), &req, &body, &data.config.secret) {
             LogContext::set_error_detail(&req, "invalid csrf token");
             let html = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>401 Unauthorized</title></head><body><h1>invalid csrf request</h1></body></html>"#;
             let mut resp = HttpResponse::build(StatusCode::UNAUTHORIZED);
@@ -707,7 +682,6 @@ pub async fn proxy_with_proxy(
             );
             return Ok(resp.body(html));
         }
-    }
 
     // ── URL TARGET ─────────────────────────────────────────
     let original_uri = req.uri();
@@ -1202,11 +1176,10 @@ pub async fn proxy_with_proxy(
             continue;
         }
 
-        if k != "user-agent" && k != "authorization" && k != "server" {
-            if let Some(h) = client_resp.headers_mut() {
+        if k != "user-agent" && k != "authorization" && k != "server"
+            && let Some(h) = client_resp.headers_mut() {
                 h.append(key.clone(), value.clone());
             }
-        }
     }
 
     let (resp_parts, resp_body) = response_result.into_parts();
@@ -1290,14 +1263,12 @@ pub async fn proxy_with_proxy(
     if rule.session_cookie_enabled(&data.config)
         && rule.csrf_enabled(&data.config)
         && rule.oidc.is_none()
-    {
-        if let Some((new_body, new_len)) =
+        && let Some((new_body, new_len)) =
             inject_csrf_token(&headers, &body_bytes, &data.config.secret)
         {
             body_bytes = new_body;
             client_resp.insert_header((header::CONTENT_LENGTH, new_len.to_string()));
         }
-    }
 
     // `{{ username }}`/`{{ proxyauth_version }}`/`{{ proxyauth_id }}`
     // (and `{{ csrf_token }}` too, independent of whatever
@@ -1311,8 +1282,8 @@ pub async fn proxy_with_proxy(
             .get("content-type")
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
-        if ct.to_ascii_lowercase().starts_with("text/html") {
-            if let Ok(text) = String::from_utf8(body_bytes.to_vec()) {
+        if ct.to_ascii_lowercase().starts_with("text/html")
+            && let Ok(text) = String::from_utf8(body_bytes.to_vec()) {
                 let username = extract_username_for_tags(&req, &data, &ip).await;
                 let csrf_token = resolve_tag_csrf_token(rule, &data.config);
                 let substituted = if rule.tag_proxyauth_enabled() {
@@ -1325,7 +1296,6 @@ pub async fn proxy_with_proxy(
                 body_bytes = Bytes::from(substituted.into_bytes());
                 client_resp.insert_header((header::CONTENT_LENGTH, new_len.to_string()));
             }
-        }
     }
 
     add_cors_headers(&mut client_resp, &req);
@@ -1438,8 +1408,7 @@ pub async fn proxy_without_proxy(
         && rule.csrf_enabled(&data.config)
         && rule.requires_csrf()
         && rule.oidc.is_none()
-    {
-        if !validate_csrf_token(req.method(), &req, &body, &data.config.secret) {
+        && !validate_csrf_token(req.method(), &req, &body, &data.config.secret) {
             LogContext::set_error_detail(&req, "invalid csrf token");
             let html = r#"<!doctype html>
                 <html lang="en">
@@ -1474,7 +1443,6 @@ pub async fn proxy_without_proxy(
 
             return Ok(resp.body(html));
         }
-    }
 
     // ── Build URL target ─────────────────────────────────────────────
     let original_uri = req.uri();
@@ -2062,11 +2030,10 @@ pub async fn proxy_without_proxy(
             continue;
         }
 
-        if k != "user-agent" && k != "authorization" && k != "server" {
-            if let Some(h) = client_resp.headers_mut() {
+        if k != "user-agent" && k != "authorization" && k != "server"
+            && let Some(h) = client_resp.headers_mut() {
                 h.append(key.clone(), value.clone());
             }
-        }
     }
 
     // `streaming` is a request, not a guarantee: the three mechanisms
@@ -2161,15 +2128,13 @@ pub async fn proxy_without_proxy(
         && rule.session_cookie_enabled(&data.config)
         && rule.csrf_enabled(&data.config)
         && rule.oidc.is_none()
-    {
-        if let Some((new_body, new_len)) =
+        && let Some((new_body, new_len)) =
             inject_csrf_token(&headers, &body_bytes, &data.config.secret)
         {
             body_bytes = new_body;
 
             client_resp.insert_header((header::CONTENT_LENGTH, new_len.to_string()));
         }
-    }
 
     // `{{ username }}`/`{{ csrf_token }}`/`{{ proxyauth_version }}`/
     // `{{ proxyauth_id }}` — same tag_proxyauth-gated substitution as
@@ -2181,8 +2146,8 @@ pub async fn proxy_without_proxy(
             .get("content-type")
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
-        if ct.to_ascii_lowercase().starts_with("text/html") {
-            if let Ok(text) = String::from_utf8(body_bytes.to_vec()) {
+        if ct.to_ascii_lowercase().starts_with("text/html")
+            && let Ok(text) = String::from_utf8(body_bytes.to_vec()) {
                 let username = extract_username_for_tags(&req, &data, &ip).await;
                 let csrf_token = resolve_tag_csrf_token(rule, &data.config);
                 let substituted = if rule.tag_proxyauth_enabled() {
@@ -2195,7 +2160,6 @@ pub async fn proxy_without_proxy(
                 body_bytes = Bytes::from(substituted.into_bytes());
                 client_resp.insert_header((header::CONTENT_LENGTH, new_len.to_string()));
             }
-        }
     }
 
     add_cors_headers(&mut client_resp, &req);

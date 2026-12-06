@@ -55,7 +55,7 @@ impl TOTP {
         period: u64,
         secret: Vec<u8>,
     ) -> Result<Self, String> {
-        if digits < 4 || digits > 10 {
+        if !(4..=10).contains(&digits) {
             return Err("digits must be between 4 and 10".to_string());
         }
         if period == 0 {
@@ -76,7 +76,7 @@ impl TOTP {
 
     /// Generates the TOTP code for the current timestamp
     pub fn generate(&self, now: SystemTime) -> String {
-        let now_secs = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as u64;
+        let now_secs = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
 
         self.generate_at(now_secs)
     }
@@ -101,9 +101,9 @@ impl TOTP {
         // Dynamic truncation (RFC 4226)
         let offset = (hmac_bytes[hmac_bytes.len() - 1] & 0xf) as usize;
         let code = ((hmac_bytes[offset] & 0x7f) as u32)
-            | ((hmac_bytes[offset + 1] & 0xff) as u32) << 8
-            | ((hmac_bytes[offset + 2] & 0xff) as u32) << 16
-            | ((hmac_bytes[offset + 3] & 0xff) as u32) << 24;
+            | (hmac_bytes[offset + 1] as u32) << 8
+            | (hmac_bytes[offset + 2] as u32) << 16
+            | (hmac_bytes[offset + 3] as u32) << 24;
 
         // Modulo 10^digits
         let modulus = 10u32.pow(self.digits);
@@ -116,7 +116,7 @@ impl TOTP {
     /// Verifies a TOTP code with drift tolerance
     #[allow(dead_code)]
     pub fn verify(&self, code: &str, now: SystemTime) -> bool {
-        let now_secs = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as u64;
+        let now_secs = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
 
         // Check with a skew window
         for offset in 0..=self.skew {

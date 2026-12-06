@@ -103,7 +103,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
     match &cli.command {
-        None => return Ok(()),
+        None => Ok(()),
 
         Some(Commands::Quickstart { action }) => {
             // Same privilege dance as every other config-touching

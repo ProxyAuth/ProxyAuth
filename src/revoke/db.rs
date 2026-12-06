@@ -120,8 +120,8 @@ pub async fn start_revoked_token_ttl(
         revoked_tokens.len()
     );
 
-    if let Some(url) = redis_url {
-        if REDIS.get().is_none() {
+    if let Some(url) = redis_url
+        && REDIS.get().is_none() {
             let mut attempts = 3;
             while attempts > 0 {
                 match Client::open(url.clone()) {
@@ -145,7 +145,6 @@ pub async fn start_revoked_token_ttl(
                 );
             }
         }
-    }
 
     // The sync loop runs with or without Redis: LMDB still has to be read
     // back and purged on its own.
@@ -351,11 +350,10 @@ fn pull_from_redis(client: &Client, map: &RevokedTokenMap, now: u64) {
                             stale.push(token_id);
                             continue;
                         }
-                        if lmdb_get(&token_id) != Some(value) {
-                            if let Err(e) = lmdb_put(&token_id, value) {
+                        if lmdb_get(&token_id) != Some(value)
+                            && let Err(e) = lmdb_put(&token_id, value) {
                                 error!("[RevokedSync] LMDB put error for {token_id}: {e}");
                             }
-                        }
                         map.insert(token_id, value);
                     }
                 }
@@ -491,8 +489,8 @@ fn lmdb_read_all_into(map: &RevokedTokenMap) {
     let mut migrated = 0usize;
     for entry in loaded.iter() {
         let (key, mut value) = (entry.key().clone(), *entry.value());
-        if value == 0 {
-            if let Some(bounded) = migrated_purge_at(now) {
+        if value == 0
+            && let Some(bounded) = migrated_purge_at(now) {
                 match lmdb_put_record(
                     &key,
                     RevocationRecord {
@@ -507,7 +505,6 @@ fn lmdb_read_all_into(map: &RevokedTokenMap) {
                     Err(e) => error!("[RevokedSync] Could not bound legacy entry {key}: {e}"),
                 }
             }
-        }
         map.insert(key, value);
     }
     if migrated > 0 {

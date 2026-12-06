@@ -120,8 +120,8 @@ async fn add_otpkey_anywhere(data: &web::Data<AppState>, username: &str) -> Resu
         tracing::debug!("add_otpkey (file): {e}");
     }
 
-    if let Ok(config_str) = std::fs::read_to_string("/etc/proxyauth/config/config.json") {
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&config_str) {
+    if let Ok(config_str) = std::fs::read_to_string("/etc/proxyauth/config/config.json")
+        && let Ok(json) = serde_json::from_str::<serde_json::Value>(&config_str) {
             let otpkey = json
                 .get("users")
                 .and_then(|users| users.as_array())
@@ -138,7 +138,6 @@ async fn add_otpkey_anywhere(data: &web::Data<AppState>, username: &str) -> Resu
                 return Ok(secret);
             }
         }
-    }
 
     // Not a file-based account (or the file-based attempt otherwise
     // came up empty) — try the database instead.
@@ -240,9 +239,9 @@ pub async fn get_otpauth_uri_option(
 }
 
 fn cors_response(mut resp: HttpResponseBuilder, req: &HttpRequest) -> HttpResponseBuilder {
-    if let Some(origin) = req.headers().get(header::ORIGIN) {
-        if let Ok(origin_str) = origin.to_str() {
-            if let Some(cors_origins) = &req
+    if let Some(origin) = req.headers().get(header::ORIGIN)
+        && let Ok(origin_str) = origin.to_str()
+            && let Some(cors_origins) = &req
                 .app_data::<web::Data<AppState>>()
                 .and_then(|data| data.config.cors_origins.as_ref())
             {
@@ -256,8 +255,6 @@ fn cors_response(mut resp: HttpResponseBuilder, req: &HttpRequest) -> HttpRespon
                     resp.append_header((header::ACCESS_CONTROL_MAX_AGE, "3600"));
                 }
             }
-        }
-    }
     resp
 }
 

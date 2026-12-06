@@ -318,11 +318,10 @@ pub fn validate_email(email: &str) -> Result<(), String> {
 }
 
 pub fn validate_password(password: &str, confirmation: Option<&str>) -> Result<(), String> {
-    if let Some(c) = confirmation {
-        if c != password {
+    if let Some(c) = confirmation
+        && c != password {
             return Err("Passwords do not match".into());
         }
-    }
     let len = password.chars().count();
     if len < MIN_PASSWORD_LEN {
         return Err(format!(
@@ -533,14 +532,13 @@ pub async fn registry_route(
                 "[{}] [registry] account '{}' created (groups: {:?}, roles: {:?})",
                 ip, username, reg.default_groups, reg.default_roles
             );
-            if is_form {
-                if let Some(target) = reg.redirect_url.as_deref() {
+            if is_form
+                && let Some(target) = reg.redirect_url.as_deref() {
                     return HttpResponse::SeeOther()
                         .append_header(("server", "ProxyAuth"))
                         .append_header(("location", target))
                         .finish();
                 }
-            }
             HttpResponse::Created()
                 .append_header(("server", "ProxyAuth"))
                 .json(serde_json::json!({

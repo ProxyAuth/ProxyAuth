@@ -496,7 +496,7 @@ async fn try_forward_to_backend(
     // hop-by-hop.
     for (key, value) in headers.iter() {
         let key_str = key.as_str();
-        if key_str.to_ascii_lowercase() != "host"
+        if !key_str.eq_ignore_ascii_case("host")
             && !crate::network::proxy::is_hop_by_hop_header(key_str)
         {
             builder = builder.header(key, value);

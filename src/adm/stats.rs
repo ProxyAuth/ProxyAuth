@@ -10,9 +10,9 @@ use std::sync::atomic::Ordering;
 use tracing::warn;
 
 fn cors_response(mut resp: HttpResponseBuilder, req: &HttpRequest) -> HttpResponseBuilder {
-    if let Some(origin) = req.headers().get(header::ORIGIN) {
-        if let Ok(origin_str) = origin.to_str() {
-            if let Some(cors_origins) = &req
+    if let Some(origin) = req.headers().get(header::ORIGIN)
+        && let Ok(origin_str) = origin.to_str()
+            && let Some(cors_origins) = &req
                 .app_data::<web::Data<AppState>>()
                 .and_then(|data| data.config.cors_origins.as_ref())
             {
@@ -26,8 +26,6 @@ fn cors_response(mut resp: HttpResponseBuilder, req: &HttpRequest) -> HttpRespon
                     resp.append_header((header::ACCESS_CONTROL_MAX_AGE, "3600"));
                 }
             }
-        }
-    }
     resp
 }
 

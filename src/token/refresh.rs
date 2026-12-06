@@ -217,11 +217,10 @@ pub async fn refresh_session(
     // Already renewed moments ago by a concurrent request: hand out the
     // same cookie.
     let recent = recent_renewals();
-    if let Some(entry) = recent.get(&session.token_id) {
-        if entry.1 > now {
+    if let Some(entry) = recent.get(&session.token_id)
+        && entry.1 > now {
             return SessionRefresh::Renewed(entry.0.clone());
         }
-    }
 
     let started_at = effective_session_start(session, lifetime);
     let expires_at = renewed_expiry(&policy, started_at, lifetime, now);

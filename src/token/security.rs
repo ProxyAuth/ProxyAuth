@@ -24,26 +24,26 @@ use tracing::{error, info, warn};
 
 pub fn get_build_time() -> u64 {
     let get_build = get();
-    let data = get_build.build_time;
-    data
+    
+    get_build.build_time
 }
 
 pub fn get_build_rand() -> u64 {
     let get_build = get();
-    let data = get_build.build_rand;
-    data
+    
+    get_build.build_rand
 }
 
 pub fn get_build_seed2() -> u64 {
     let get_build = get();
-    let data = get_build.build_seed2;
-    data
+    
+    get_build.build_seed2
 }
 
 pub fn get_build_epochdate() -> i64 {
     let get_build = get();
-    let data = get_build.build_epoch;
-    data
+    
+    get_build.build_epoch
 }
 
 /// Convenience wrapper over [`get_build_epochdate`].
@@ -61,8 +61,8 @@ pub fn get_build_datetime() -> Timestamp {
 
 pub fn get_build_hk() -> String {
     let get_build = get();
-    let data = get_build.build_hk;
-    data
+    
+    get_build.build_hk
 }
 
 #[allow(dead_code)]
@@ -93,7 +93,7 @@ pub fn check_date_token(
     // done in UTC instants, so no conversion is needed.
     jiff::tz::TimeZone::get(timezone).map_err(|_| {
         warn!("[{}] invalid timezone '{}'", ip, timezone);
-        ()
+        
     })?;
 
     let expire_time: Timestamp = time_str
@@ -105,11 +105,11 @@ pub fn check_date_token(
                 .parse::<Timestamp>()
                 // Try RFC 2822 (email date)
                 .or_else(|_| jiff::fmt::rfc2822::parse(time_str).map(|zdt| zdt.timestamp()))
-                .map_err(|_| format!("parse error"))
+                .map_err(|_| "parse error".to_string())
         })
         .map_err(|_| {
             warn!("[{}] failed to parse expiration time: {}", ip, time_str);
-            ()
+            
         })?;
 
     if Timestamp::now() >= expire_time {

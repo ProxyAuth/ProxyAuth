@@ -104,9 +104,8 @@ impl Middleware for AntiBot {
         }
         // Lockdown: re-evaluated on every request based on counted traffic;
         // while it lasts, the anti-bot is active regardless of its threshold.
-        let lockdown = rule.lockdown.as_ref().map(|l| {
+        let lockdown = rule.lockdown.as_ref().inspect(|l| {
             l.update(sec, &rule.traffic, rule.software.as_ref().map(|g| &g.seen));
-            l
         });
         let locked = |r| lockdown.is_some_and(|l| l.refuses(sec, r));
         if !rule.active(sec) && !lockdown.is_some_and(|l| l.active(sec)) {
@@ -167,8 +166,7 @@ impl Middleware for AntiBot {
         if !rule.cfg.hostname_nofiltered.is_empty()
             && rule.hostname_check_enabled(sec)
             && !locked(LockdownRule::Crawlers)
-        {
-            if let Some(addr) = ip {
+            && let Some(addr) = ip {
                 return Box::pin(async move {
                     let wait = Duration::from_secs_f64(rule.cfg.dns_timeout);
                     if let Some(name) =
@@ -191,7 +189,6 @@ impl Middleware for AntiBot {
                     Ok(req.into_response(res))
                 });
             }
-        }
         let res = challenge_or_refuse(reg, rule, sec, &host_s, ip, &ua, &path, &req);
         Box::pin(async move { Ok(req.into_response(res)) })
     }
@@ -550,9 +547,8 @@ fn challenge_page(
         rule.software.as_ref(),
         rule.lockdown.as_ref(),
     )
-    .map_err(|e| {
+    .inspect_err(|&e| {
         tracing::error!(?e, "antibot: system random unavailable");
-        e
     })?;
     let script = SCRIPT_HTML
         .replace("__PREPARING__", t.preparing)

@@ -200,8 +200,8 @@ impl<'a> CachePolicy<'a> {
         if !self.enabled() || len < self.min_file_size() || len > self.max_file_size() {
             return false;
         }
-        if let Some(exts) = self.pick_list(|c| c.extensions.as_ref()) {
-            if !exts.is_empty() {
+        if let Some(exts) = self.pick_list(|c| c.extensions.as_ref())
+            && !exts.is_empty() {
                 let ext = path
                     .extension()
                     .and_then(|e| e.to_str())
@@ -214,12 +214,10 @@ impl<'a> CachePolicy<'a> {
                     return false;
                 }
             }
-        }
-        if let Some(types) = self.pick_list(|c| c.mime_types.as_ref()) {
-            if !types.is_empty() && !types.iter().any(|p| mime_matches(p, mime)) {
+        if let Some(types) = self.pick_list(|c| c.mime_types.as_ref())
+            && !types.is_empty() && !types.iter().any(|p| mime_matches(p, mime)) {
                 return false;
             }
-        }
         true
     }
 }

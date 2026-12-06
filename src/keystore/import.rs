@@ -142,12 +142,11 @@ impl<'a> DecryptionHelper for Helper<'a> {
             if let Some((cert, pair)) = self.keys.get_mut(&KeyID::from(pkesk.recipient())) {
                 let mut keypair = pair.clone();
 
-                if let Some((algo, session_key)) = pkesk.decrypt(&mut keypair, sym_algo) {
-                    if decrypt(algo, &session_key) {
+                if let Some((algo, session_key)) = pkesk.decrypt(&mut keypair, sym_algo)
+                    && decrypt(algo, &session_key) {
                         recipient = Some(cert.as_ref().clone());
                         break;
                     }
-                }
             }
         }
 

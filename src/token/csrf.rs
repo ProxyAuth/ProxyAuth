@@ -21,6 +21,12 @@ use tokio::time::{MissedTickBehavior, interval};
 
 pub static PURGE_HOOK: AtomicUsize = AtomicUsize::new(0);
 
+impl Default for CsrfNonceStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CsrfNonceStore {
     pub fn new() -> Self {
         Self {
@@ -207,13 +213,10 @@ pub fn validate_csrf_token(
         .headers()
         .get("X-CSRF-Token")
         .or_else(|| req.headers().get("X-CSRFToken"))
-    {
-        if let Ok(token_str) = header_token.to_str() {
-            if verify_csrf_token(secret, token_str) {
+        && let Ok(token_str) = header_token.to_str()
+            && verify_csrf_token(secret, token_str) {
                 return true;
             }
-        }
-    }
 
     // Access headers via &str (historical: avoided the http 0.2 vs 1.x conflict from the actix era)
     let content_type = req
@@ -224,21 +227,17 @@ pub fn validate_csrf_token(
 
     let ct_lower = content_type.to_ascii_lowercase();
 
-    if ct_lower.starts_with("application/x-www-form-urlencoded") {
-        if let Ok(body_str) = std::str::from_utf8(body) {
-            if let Some(token) = get_form_param(body_str, "csrf_token") {
+    if ct_lower.starts_with("application/x-www-form-urlencoded")
+        && let Ok(body_str) = std::str::from_utf8(body)
+            && let Some(token) = get_form_param(body_str, "csrf_token") {
                 return verify_csrf_token(secret, &token);
             }
-        }
-    }
 
-    if ct_lower.starts_with("application/json") {
-        if let Ok(body_str) = std::str::from_utf8(body) {
-            if let Some(token) = extract_json_csrf_token(body_str) {
+    if ct_lower.starts_with("application/json")
+        && let Ok(body_str) = std::str::from_utf8(body)
+            && let Some(token) = extract_json_csrf_token(body_str) {
                 return verify_csrf_token(secret, &token);
             }
-        }
-    }
 
     if ct_lower.starts_with("multipart/form-data") {
         return false;
@@ -248,13 +247,11 @@ pub fn validate_csrf_token(
 }
 
 fn extract_json_csrf_token(json_str: &str) -> Option<String> {
-    if let Ok(json) = serde_json::from_str::<serde_json::Value>(json_str) {
-        if let Some(token) = json.get("csrf_token") {
-            if let Some(token_str) = token.as_str() {
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(json_str)
+        && let Some(token) = json.get("csrf_token")
+            && let Some(token_str) = token.as_str() {
                 return Some(token_str.to_string());
             }
-        }
-    }
     None
 }
 
@@ -329,11 +326,10 @@ pub fn verify_csrf_token(secret: &str, token: &str) -> bool {
 
 fn get_form_param(body_utf8: &str, name: &str) -> Option<String> {
     for pair in body_utf8.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            if k == name {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == name {
                 return Some(crate::encoders::urlencoding::decode_url(v));
             }
-        }
     }
     None
 }

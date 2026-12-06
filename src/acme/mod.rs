@@ -280,7 +280,7 @@ pub fn collect_all_vhost_certs(routes: &[RouteRule]) -> Vec<ManagedVhost> {
             // `certbot check all`.
             match out
                 .iter_mut()
-                .find(|mv: &&mut ManagedVhost| mv.cert_path == PathBuf::from(cert))
+                .find(|mv: &&mut ManagedVhost| mv.cert_path == *cert)
             {
                 Some(mv) => mv.names.push(host),
                 None => out.push(ManagedVhost {

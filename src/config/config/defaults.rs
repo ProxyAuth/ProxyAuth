@@ -156,8 +156,8 @@ pub fn default_log() -> HashMap<String, String> {
 }
 
 pub fn default_cert() -> HashMap<String, String> {
-    let cert = HashMap::new();
-    cert
+    
+    HashMap::new()
 }
 
 pub fn default_vhost() -> Vec<String> {
@@ -533,11 +533,10 @@ impl AppConfig {
         }
         let db_index = index.checked_sub(self.users.len())?;
 
-        if let Ok(revoked) = self.db_revoked.read() {
-            if revoked.contains(&db_index) {
+        if let Ok(revoked) = self.db_revoked.read()
+            && revoked.contains(&db_index) {
                 return None;
             }
-        }
 
         self.db_users.read().ok()?.get(db_index).cloned()
     }

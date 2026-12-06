@@ -96,7 +96,7 @@ pub fn is_ip_allowed(ip_str: &str, user: &User) -> bool {
         Some(list) => list.iter().any(|net_str| {
             net_str
                 .parse::<IpNet>()
-                .map_or(false, |net| net.contains(&ip))
+                .is_ok_and(|net| net.contains(&ip))
         }),
     }
 }
@@ -223,15 +223,14 @@ pub async fn check_login_credentials<'a>(
         return LoginResult::Denied("Access denied");
     }
 
-    if let Some(vr) = vhost_route {
-        if !vr.login_authorized(&matched_user.username, &data.config) {
+    if let Some(vr) = vhost_route
+        && !vr.login_authorized(&matched_user.username, &data.config) {
             warn!(
                 "[{}] Login denied for user {} — not authorized for this vhost (allow_users/allow_groups/allow_roles/exclude_users)",
                 ip, matched_user.username
             );
             return LoginResult::Denied("Access denied");
         }
-    }
 
     let login_via_otp_enabled = vhost_route
         .map(|r| r.resolved_login_via_otp(&data.config))
@@ -536,8 +535,8 @@ pub async fn existing_session_response(
             resp.append_header(("server", "ProxyAuth"));
             resp.append_header(("location", redirect_target));
 
-            if let Some(origin_header) = req.headers().get(header::ORIGIN) {
-                if let Ok(origin_str) = origin_header.to_str() {
+            if let Some(origin_header) = req.headers().get(header::ORIGIN)
+                && let Ok(origin_str) = origin_header.to_str() {
                     let cors_origins = vhost_route
                         .and_then(|r| r.resolved_cors_origins(&data.config))
                         .or(data.config.cors_origins.as_ref());
@@ -552,7 +551,6 @@ pub async fn existing_session_response(
                         }
                     }
                 }
-            }
 
             Some(resp.finish())
         }
@@ -717,7 +715,7 @@ pub async fn auth(
             .expect("matched user must be present in combined_users");
         let user = &combined_users[index_user];
 
-        if !is_ip_allowed(&ip, &user) {
+        if !is_ip_allowed(&ip, user) {
             warn!("[{}] Access ip denied for user {}", ip, user.username);
             return render_error_page(&req, data.clone(), "Access denied").await;
         }
@@ -733,15 +731,14 @@ pub async fn auth(
         // denied here that wasn't already going to fail some other
         // way, so this only applies when a vhost is actually
         // resolved.
-        if let Some(vr) = vhost_route {
-            if !vr.login_authorized(&user.username, &data.config) {
+        if let Some(vr) = vhost_route
+            && !vr.login_authorized(&user.username, &data.config) {
                 warn!(
                     "[{}] Login denied for user {} — not authorized for this vhost (allow_users/allow_groups/allow_roles/exclude_users)",
                     ip, user.username
                 );
                 return render_error_page(&req, data.clone(), "Access denied").await;
             }
-        }
 
         // totp method
         if login_via_otp_enabled {
@@ -939,8 +936,8 @@ pub async fn auth(
                 .build();
 
             // check cors
-            if let Some(origin_header) = req.headers().get(header::ORIGIN) {
-                if let Ok(origin_str) = origin_header.to_str() {
+            if let Some(origin_header) = req.headers().get(header::ORIGIN)
+                && let Ok(origin_str) = origin_header.to_str() {
                     let cors_origins = vhost_route
                         .and_then(|r| r.resolved_cors_origins(&data.config))
                         .or(data.config.cors_origins.as_ref());
@@ -957,7 +954,6 @@ pub async fn auth(
                         }
                     }
                 }
-            }
 
             resp.cookie(new_cookie);
 

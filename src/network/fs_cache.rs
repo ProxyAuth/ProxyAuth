@@ -227,15 +227,14 @@ fn to_error(kind: io::ErrorKind, msg: &str) -> io::Error {
 /// `tokio::fs::canonicalize`, memorized.
 pub async fn canonicalize(path: &Path) -> io::Result<PathBuf> {
     let key = PathKey::Canonical(path.to_path_buf());
-    if let Some(e) = PATHS.get(&key) {
-        if fresh(e.checked) {
+    if let Some(e) = PATHS.get(&key)
+        && fresh(e.checked) {
             return match e.info {
                 PathInfo::Resolved(p) => Ok(p),
                 PathInfo::Failed(k, m) => Err(to_error(k, &m)),
                 PathInfo::Kind { .. } => unreachable!("canonical key holds a path"),
             };
         }
-    }
     let res = tokio::fs::canonicalize(path).await;
     let info = match &res {
         Ok(p) => PathInfo::Resolved(p.clone()),
@@ -254,15 +253,14 @@ pub async fn canonicalize(path: &Path) -> io::Result<PathBuf> {
 /// `(is_file, is_dir)` of a path, memorized.
 pub async fn kind(path: &Path) -> io::Result<(bool, bool)> {
     let key = PathKey::Kind(path.to_path_buf());
-    if let Some(e) = PATHS.get(&key) {
-        if fresh(e.checked) {
+    if let Some(e) = PATHS.get(&key)
+        && fresh(e.checked) {
             return match e.info {
                 PathInfo::Kind { is_file, is_dir } => Ok((is_file, is_dir)),
                 PathInfo::Failed(k, m) => Err(to_error(k, &m)),
                 PathInfo::Resolved(_) => unreachable!("kind key holds a kind"),
             };
         }
-    }
     let res = tokio::fs::metadata(path).await;
     let (info, out) = match res {
         Ok(m) => (
@@ -378,11 +376,10 @@ pub async fn read(
     let contents = &pool.contents;
 
     let cached = contents.get(path);
-    if let Some(e) = &cached {
-        if e.checked.elapsed() < revalidate {
+    if let Some(e) = &cached
+        && e.checked.elapsed() < revalidate {
             return Ok(FileHandle::Memory(e.file.clone()));
         }
-    }
 
     let meta = tokio::fs::metadata(path).await?;
     if !meta.is_file() {

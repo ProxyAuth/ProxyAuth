@@ -299,8 +299,8 @@ pub async fn refresh_token_dispatch(
             "access denied",
         ));
     }
-    if let Some(rule) = vhost_route {
-        if !rule.login_authorized(&user.username, &data.config) {
+    if let Some(rule) = vhost_route
+        && !rule.login_authorized(&user.username, &data.config) {
             warn!(
                 "[{ip}] refresh denied for {}: not authorized on this vhost",
                 user.username
@@ -311,7 +311,6 @@ pub async fn refresh_token_dispatch(
                 "access denied",
             ));
         }
-    }
 
     let now = now_secs();
     let started_at = if session.data.session_started_at > 0 {

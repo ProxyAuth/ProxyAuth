@@ -16,8 +16,8 @@ pub fn encode_url(s: &str) -> String {
             }
             _ => {
                 result.push('%');
-                let high = (byte >> 4) as u8;
-                let low = (byte & 0xF) as u8;
+                let high = byte >> 4;
+                let low = byte & 0xF;
                 result.push(hex_char(high));
                 result.push(hex_char(low));
             }
@@ -36,7 +36,7 @@ pub fn decode_url(s: &str) -> String {
             let high = hex_val(bytes[i + 1]);
             let low = hex_val(bytes[i + 2]);
             if high != 255 && low != 255 {
-                result.push(((high << 4) | low) as u8 as char);
+                result.push(((high << 4) | low) as char);
                 i += 3;
                 continue;
             }
