@@ -7,7 +7,7 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::Receiver;
 use tracing_subscriber::fmt::MakeWriter;
 
 /// Default global application log — everything that goes through
@@ -128,13 +128,16 @@ pub static LOG_BUFFER: Lazy<Arc<Mutex<VecDeque<String>>>> =
 
 #[derive(Clone)]
 pub struct ChannelWriter {
-    sender: Arc<UnboundedSender<String>>,
+    sender: Arc<tokio::sync::mpsc::Sender<String>>,
 }
 
 impl Write for ChannelWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let s = String::from_utf8_lossy(buf).to_string();
-        let _ = self.sender.send(s);
+        // Bounded channel: when the collector falls behind, the line
+        // is dropped rather than queued without limit — losing a log
+        // line under backpressure beats growing the heap forever.
+        let _ = self.sender.try_send(s);
         Ok(buf.len())
     }
 
@@ -145,7 +148,7 @@ impl Write for ChannelWriter {
 
 #[derive(Clone)]
 pub struct ChannelLogWriter {
-    pub sender: Arc<UnboundedSender<String>>,
+    pub sender: Arc<tokio::sync::mpsc::Sender<String>>,
 }
 
 impl<'a> MakeWriter<'a> for ChannelLogWriter {
@@ -158,7 +161,7 @@ impl<'a> MakeWriter<'a> for ChannelLogWriter {
     }
 }
 
-pub async fn log_collector(mut rx: UnboundedReceiver<String>, max_logs: usize) {
+pub async fn log_collector(mut rx: Receiver<String>, max_logs: usize) {
     while let Some(log) = rx.recv().await {
         // Recover from a poisoned lock: the buffer contents are plain
         // Strings, a panic elsewhere can't corrupt them.

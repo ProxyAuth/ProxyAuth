@@ -708,7 +708,7 @@ fn run_acceptor(
     })
 }
 
-/// Journalise une erreur d'`accept()`, au plus une fois toutes les 10 s.
+/// Logs an `accept()` error, at most once every 10 seconds.
 fn report_accept_error(e: &io::Error) {
     static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     let fd_exhausted = matches!(e.raw_os_error(), Some(code) if code == 24 || code == 23);

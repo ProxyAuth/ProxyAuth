@@ -148,6 +148,14 @@ pub fn default_backend_timeout() -> u64 {
     10_000 // 10 s, the value both upstream call sites used to hardcode
 }
 
+/// 5 minutes without a single byte in either direction closes an
+/// established WebSocket tunnel. Legitimate idle WebSocket clients
+/// keep their connection alive with application-level ping/pong
+/// frames, which count as traffic here.
+pub fn default_ws_idle_timeout() -> u64 {
+    300_000
+}
+
 pub fn default_log() -> HashMap<String, String> {
     let mut log = HashMap::new();
     log.insert("type".to_string(), "local".to_string());
@@ -284,6 +292,18 @@ impl AppConfig {
             default_backend_timeout()
         } else {
             self.backend_timeout
+        };
+        std::time::Duration::from_millis(ms)
+    }
+
+    /// `ws_idle_timeout` as a `Duration`, with `0` restored to the
+    /// default (same reasoning as `backend_timeout_duration`: a zero
+    /// idle timeout would close every tunnel the instant it opens).
+    pub fn ws_idle_timeout_duration(&self) -> std::time::Duration {
+        let ms = if self.ws_idle_timeout == 0 {
+            default_ws_idle_timeout()
+        } else {
+            self.ws_idle_timeout
         };
         std::time::Duration::from_millis(ms)
     }

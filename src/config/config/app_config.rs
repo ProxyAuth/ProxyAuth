@@ -194,6 +194,15 @@ pub struct AppConfig {
     #[serde(default = "default_backend_timeout")]
     pub backend_timeout: u64,
 
+    /// Idle timeout for established WebSocket tunnels, in milliseconds.
+    /// Once the upgrade completes, a tunnel with no bytes flowing in
+    /// either direction for this long is closed: abandoned sockets no
+    /// longer pin a task and two connections forever. `0` falls back
+    /// to the default (same guard as `backend_timeout` — a zero idle
+    /// timeout would close every tunnel instantly).
+    #[serde(default = "default_ws_idle_timeout")]
+    pub ws_idle_timeout: u64,
+
     #[serde(default = "default_max_idle_per_host")]
     pub max_idle_per_host: u16,
 
@@ -466,6 +475,7 @@ impl Serialize for AppConfig {
         // users, generating `token_admin`), and a field missing here was
         // silently deleted from the file at that point.
         state.serialize_field("backend_timeout", &self.backend_timeout)?;
+        state.serialize_field("ws_idle_timeout", &self.ws_idle_timeout)?;
         state.serialize_field("cache_duration_secs", &self.cache_duration_secs)?;
         state.serialize_field("csrf_token", &self.csrf_token)?;
         state.serialize_field("ip_blocklists", &self.ip_blocklists)?;
