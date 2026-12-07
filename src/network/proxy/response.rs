@@ -1843,6 +1843,7 @@ pub async fn proxy_without_proxy(
             request_builder,
             &full_url,
             data.config.backend_timeout_duration(),
+            data.config.ws_idle_timeout_duration(),
             &ip,
         )
         .await);

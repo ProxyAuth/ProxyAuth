@@ -53,6 +53,8 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Empty};
 use hyper::Uri;
 use hyper_util::rt::TokioIo;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tracing::{debug, warn};
 
@@ -67,7 +69,7 @@ pub enum WsMode {
     Http2,
 }
 
-/// GUID de la RFC 6455 §1.3, pour `Sec-WebSocket-Accept`.
+/// RFC 6455 §1.3 GUID, used for `Sec-WebSocket-Accept`.
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 fn accept_for(key: &str) -> String {
@@ -159,6 +161,7 @@ pub async fn tunnel(
     request_builder: hyper::http::request::Builder,
     full_url: &str,
     timeout: Duration,
+    idle_timeout: Duration,
     ip: &str,
 ) -> HttpResponse {
     let Some(client_upgrade) = req.extensions_mut().remove::<ClientUpgrade>() else {
@@ -323,18 +326,120 @@ pub async fn tunnel(
                 return;
             }
         };
-        let mut client = TokioIo::new(client);
-        let mut backend = TokioIo::new(backend);
-        match tokio::io::copy_bidirectional(&mut client, &mut backend).await {
-            Ok((up, down)) => debug!(
-                client_ip = %ip, target = %target,
-                "websocket closed ({up} bytes up, {down} bytes down)"
-            ),
-            Err(e) => debug!(client_ip = %ip, target = %target, "websocket ended: {e}"),
+        let client = TokioIo::new(client);
+        let backend = TokioIo::new(backend);
+
+        // Idle guard: both halves stamp a shared "last activity"
+        // timestamp, and the relay is raced against an inactivity
+        // watchdog. When the watchdog fires, `select!` drops the relay
+        // future, which closes both halves of the tunnel — abandoned
+        // sockets no longer pin a task and two connections forever.
+        let last = Arc::new(AtomicU64::new(now_millis()));
+        let watchdog_last = Arc::clone(&last);
+        let mut client = Activity::new(client, Arc::clone(&last));
+        let mut backend = Activity::new(backend, last);
+        tokio::select! {
+            r = tokio::io::copy_bidirectional(&mut client, &mut backend) => match r {
+                Ok((up, down)) => debug!(
+                    client_ip = %ip, target = %target,
+                    "websocket closed ({up} bytes up, {down} bytes down)"
+                ),
+                Err(e) => debug!(client_ip = %ip, target = %target, "websocket ended: {e}"),
+            },
+            _ = wait_idle(&watchdog_last, idle_timeout) => {
+                warn!(
+                    client_ip = %ip, target = %target,
+                    "websocket: idle for {:?}, closing tunnel", idle_timeout
+                );
+            }
         }
     });
 
     res
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Wraps a stream and stamps a shared last-activity timestamp
+/// (milliseconds since the epoch) on every successful read or write.
+/// Used by the tunnel's idle watchdog to tell "quiet because idle"
+/// from "quiet because closed".
+struct Activity<S> {
+    inner: S,
+    last: Arc<AtomicU64>,
+}
+
+impl<S> Activity<S> {
+    fn new(inner: S, last: Arc<AtomicU64>) -> Self {
+        Self { inner, last }
+    }
+
+    fn stamp(&self) {
+        self.last.store(now_millis(), Ordering::Relaxed);
+    }
+}
+
+impl<S: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Activity<S> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let r = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
+        if matches!(r, std::task::Poll::Ready(Ok(_))) {
+            self.stamp();
+        }
+        r
+    }
+}
+
+impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Activity<S> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let r = std::pin::Pin::new(&mut self.inner).poll_write(cx, buf);
+        if matches!(r, std::task::Poll::Ready(Ok(n)) if n > 0) {
+            self.stamp();
+        }
+        r
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+/// Resolves once no byte has flowed in either direction for `idle`.
+/// Ticks at half the idle interval, so the tunnel closes within
+/// `idle + idle/2` of the last activity — precise enough for an
+/// anti-abandonment guard.
+async fn wait_idle(last: &Arc<AtomicU64>, idle: Duration) {
+    let mut tick = tokio::time::interval(idle / 2);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let elapsed = now_millis().saturating_sub(last.load(Ordering::Relaxed));
+        if elapsed >= idle.as_millis() as u64 {
+            return;
+        }
+    }
 }
 
 #[cfg(test)]

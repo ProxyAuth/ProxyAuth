@@ -76,7 +76,6 @@ use token::refresh_token::refresh_token_dispatch;
 use token::registry::registry_route;
 use token::reset_password::reset_password_route;
 use token::vault as token_vault;
-use tokio::sync::mpsc::unbounded_channel;
 use tracing::info;
 use tracing::{error, warn};
 use tracing_loki::url::Url;
@@ -1098,7 +1097,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             "http" => {
-                let (tx, rx) = unbounded_channel::<String>();
+                // Bounded on purpose: if the collector ever falls
+                // behind, excess lines are dropped (see
+                // logs::ChannelWriter) instead of queueing without
+                // limit. 10k lines is far beyond any realistic
+                // burst between two collector wakes.
+                let (tx, rx) = tokio::sync::mpsc::channel::<String>(10_000);
 
                 let max_logs = match config.log.get("write_max_logs") {
                     None => {
