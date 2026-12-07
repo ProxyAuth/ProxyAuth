@@ -39,6 +39,14 @@
 //! * The content is a shared [`Bytes`]: sending a cached file does not
 //!   copy it.
 
+use crate::config::config::RouteRule;
+#[cfg(test)]
+use crate::config::internal_cache::DEFAULT_MAX_FILE_SIZE;
+use crate::config::internal_cache::{CachePolicy, DEFAULT_MAX_MEMORY, InternalCacheConfig};
+use crate::hyper_web::body::Body;
+#[cfg(test)]
+use crate::hyper_web::body::to_bytes;
+use crate::network::proxy::content_type_for;
 use bytes::Bytes;
 use once_cell::sync::Lazy;
 use quick_cache::Weighter;
@@ -52,7 +60,7 @@ use std::time::{Duration, Instant, SystemTime};
 pub const REVALIDATE_EVERY: Duration = Duration::from_secs(1);
 
 /// Total memory dedicated to contents, if `init` was not called.
-pub const BYTES_BUDGET: u64 = crate::config::internal_cache::DEFAULT_MAX_MEMORY;
+pub const BYTES_BUDGET: u64 = DEFAULT_MAX_MEMORY;
 
 /// Path resolution / file type entries.
 pub const MAX_PATHS: usize = 50_000;
@@ -135,18 +143,12 @@ static DEFAULT_POOL: Lazy<Arc<FileCache>> =
 /// in config.json; a vhost that enables the cache without setting its own
 /// `max_memory` uses this global budget (the cache is then created for
 /// it). Each vhost `max_memory` is added to the global budget.
-pub fn init(
-    global: &crate::config::internal_cache::InternalCacheConfig,
-    routes: &[crate::config::config::RouteRule],
-) {
+pub fn init(global: &InternalCacheConfig, routes: &[RouteRule]) {
     let _ = POOLS.set(FilePools::build(global, routes));
 }
 
 impl FilePools {
-    fn build(
-        global: &crate::config::internal_cache::InternalCacheConfig,
-        routes: &[crate::config::config::RouteRule],
-    ) -> Self {
+    fn build(global: &InternalCacheConfig, routes: &[RouteRule]) -> Self {
         let global_enabled = global.enabled.unwrap_or(false);
         let mut needs_global = global_enabled;
         let mut by_vhost: std::collections::HashMap<Vec<String>, Vec<(u64, Arc<FileCache>)>> =
@@ -172,7 +174,7 @@ impl FilePools {
         }
     }
 
-    fn pick(&self, rule: Option<&crate::config::config::RouteRule>) -> Option<Arc<FileCache>> {
+    fn pick(&self, rule: Option<&RouteRule>) -> Option<Arc<FileCache>> {
         let own = rule.and_then(|r| {
             let budget = r.internal_cache.as_ref()?.max_memory?.0;
             self.by_vhost
@@ -187,7 +189,7 @@ impl FilePools {
 
 /// A route's file cache: its own (`max_memory` from its vhost),
 /// otherwise the global one. `None` if there is none.
-pub fn pool_for(rule: Option<&crate::config::config::RouteRule>) -> Option<Arc<FileCache>> {
+pub fn pool_for(rule: Option<&RouteRule>) -> Option<Arc<FileCache>> {
     match POOLS.get() {
         Some(p) => p.pick(rule),
         None => Some(DEFAULT_POOL.clone()),
@@ -318,13 +320,13 @@ impl FileHandle {
     }
 
     /// HTTP body: shared memory copy, or block-by-block stream.
-    pub async fn into_body(self) -> io::Result<crate::hyper_web::body::Body> {
+    pub async fn into_body(self) -> io::Result<Body> {
         match self {
             FileHandle::Memory(f) => Ok(f.bytes.clone().into()),
             FileHandle::Disk { path, .. } => {
                 let file = tokio::fs::File::open(&path).await?;
                 let stream = tokio_util::io::ReaderStream::with_capacity(file, 64 * 1024);
-                Ok(crate::hyper_web::body::Body::from_stream(stream))
+                Ok(Body::from_stream(stream))
             }
         }
     }
@@ -355,7 +357,7 @@ impl FileHandle {
 pub async fn read(
     path: &Path,
     mime: &str,
-    policy: &crate::config::internal_cache::CachePolicy<'_>,
+    policy: &CachePolicy<'_>,
     pool: Option<&FileCache>,
 ) -> io::Result<FileHandle> {
     let revalidate = policy.revalidate();
@@ -444,10 +446,10 @@ pub async fn read(
 /// Text content of a file (error pages), via the cache.
 pub async fn read_to_string(
     path: &Path,
-    policy: &crate::config::internal_cache::CachePolicy<'_>,
+    policy: &CachePolicy<'_>,
     pool: Option<&FileCache>,
 ) -> io::Result<String> {
-    let mime = crate::network::proxy::content_type_for(path);
+    let mime = content_type_for(path);
     let bytes = read(path, mime, policy, pool)
         .await?
         .into_bytes(16 * 1024 * 1024)
@@ -539,7 +541,7 @@ mod tests {
     async fn large_files_are_streamed_not_kept_in_memory() {
         let d = tmp("large");
         let f = d.join("big.bin");
-        let size = (crate::config::internal_cache::DEFAULT_MAX_FILE_SIZE + 1) as usize;
+        let size = (DEFAULT_MAX_FILE_SIZE + 1) as usize;
         std::fs::write(&f, vec![7u8; size]).unwrap();
         let cfg = defaults();
         let h = read(
@@ -555,9 +557,7 @@ mod tests {
             TEST_POOL.contents.get(f.as_path()).is_none(),
             "never kept in memory"
         );
-        let body = crate::hyper_web::body::to_bytes(h.into_body().await.unwrap())
-            .await
-            .unwrap();
+        let body = to_bytes(h.into_body().await.unwrap()).await.unwrap();
         assert_eq!(body.len(), size);
     }
 

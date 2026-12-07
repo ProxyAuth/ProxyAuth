@@ -20,12 +20,17 @@
 //! valid does any other check get a chance to redirect-with-error
 //! instead of fail-directly.
 
-use crate::config::config::{AppState, AuthRequest};
-use crate::hyper_web::{HttpRequest, HttpResponse, http::header, web};
+use crate::config::config::{AppState, AuthRequest, RouteRule};
+use crate::encoders::urlencoding::encode_url;
+use crate::hyper_web::{HttpRequest, HttpResponse, http::Method, http::header, web};
 use crate::network::proxy::{
-    find_vhost_route, is_secure_request, request_host, resolve_tag_csrf_token,
+    client_ip, find_vhost_route, is_secure_request, request_cookie, request_host,
+    resolve_tag_csrf_token, substitute_proxyauth_tags,
 };
 use crate::proto::oidc_provider::authcode::{self, AUTHCODE_TTL_SECS, AuthCodeEntry};
+use crate::token::auth::{LoginResult, check_login_credentials, establish_session};
+use crate::token::csrf::verify_csrf_token;
+use crate::token::security::validate_token;
 use serde::Deserialize;
 use std::fs;
 use time::OffsetDateTime;
@@ -71,11 +76,11 @@ fn error_redirect(
     let mut location = format!(
         "{redirect_uri}{sep}error={error}&error_description={desc}",
         sep = if redirect_uri.contains('?') { "&" } else { "?" },
-        desc = crate::encoders::urlencoding::encode_url(description),
+        desc = encode_url(description),
     );
     if let Some(s) = state {
         location.push_str("&state=");
-        location.push_str(&crate::encoders::urlencoding::encode_url(s));
+        location.push_str(&encode_url(s));
     }
     HttpResponse::Found()
         .append_header((header::LOCATION, location))
@@ -179,7 +184,7 @@ pub async fn authorize_handler(
     // both see the new session.
     let mut set_cookie: Option<String> = None;
 
-    let username: Option<String> = if req.method() == crate::hyper_web::http::Method::POST {
+    let username: Option<String> = if req.method() == Method::POST {
         let form: AuthRequest = match serde_urlencoded::from_bytes(&body) {
             Ok(f) => f,
             Err(_) => return render_login_form(&req, &data, rule, Some("Malformed login request")),
@@ -188,7 +193,7 @@ pub async fn authorize_handler(
         let csrf_enabled = rule.csrf_enabled(&data.config);
         if csrf_enabled {
             let submitted = form.csrf_token.as_deref().unwrap_or("");
-            if !crate::token::csrf::verify_csrf_token(&data.config.secret, submitted) {
+            if !verify_csrf_token(&data.config.secret, submitted) {
                 return render_login_form(
                     &req,
                     &data,
@@ -198,12 +203,12 @@ pub async fn authorize_handler(
             }
         }
 
-        let ip = crate::network::proxy::client_ip(&req, &data.config)
+        let ip = client_ip(&req, &data.config)
             .map(|ip| ip.to_string())
             .unwrap_or_default();
         let combined_users = data.config.combined_users();
 
-        match crate::token::auth::check_login_credentials(
+        match check_login_credentials(
             &data,
             &combined_users,
             Some(rule),
@@ -214,25 +219,21 @@ pub async fn authorize_handler(
         )
         .await
         {
-            crate::token::auth::LoginResult::Ok(user) => {
+            LoginResult::Ok(user) => {
                 let index_user = combined_users
                     .iter()
                     .position(|u| std::ptr::eq(u, user))
                     .expect("matched user must be present in combined_users");
                 let max_age = rule.resolved_max_age_session_cookie(&data.config);
-                let (_bearer, cookie_header) = crate::token::auth::establish_session(
-                    &user.username,
-                    index_user,
-                    &data.config,
-                    max_age,
-                );
+                let (_bearer, cookie_header) =
+                    establish_session(&user.username, index_user, &data.config, max_age);
                 set_cookie = Some(cookie_header);
                 Some(user.username.clone())
             }
-            crate::token::auth::LoginResult::Denied(msg) => {
+            LoginResult::Denied(msg) => {
                 return render_login_form(&req, &data, rule, Some(msg));
             }
-            crate::token::auth::LoginResult::MustChangePassword(user) => {
+            LoginResult::MustChangePassword(user) => {
                 // Completing a password change mid-authorization-code
                 // flow isn't wired up yet — see this branch's own
                 // limitation noted in OidcProviderConfig's docs.
@@ -269,16 +270,15 @@ pub async fn authorize_handler(
                 if !is_secure_request(&req, &data.config) {
                     return None;
                 }
-                crate::network::proxy::request_cookie(&req, "session_token").map(str::to_string)
+                request_cookie(&req, "session_token").map(str::to_string)
             });
 
         match token_header {
             Some(token) => {
-                let ip = crate::network::proxy::client_ip(&req, &data.config)
+                let ip = client_ip(&req, &data.config)
                     .map(|ip| ip.to_string())
                     .unwrap_or_default();
-                match crate::token::security::validate_token(&token, &data, &data.config, &ip).await
-                {
+                match validate_token(&token, &data, &data.config, &ip).await {
                     Ok((username, _token_id, _expiry)) => Some(username),
                     Err(_) => None,
                 }
@@ -332,7 +332,7 @@ pub async fn authorize_handler(
     );
     if let Some(s) = state {
         location.push_str("&state=");
-        location.push_str(&crate::encoders::urlencoding::encode_url(s));
+        location.push_str(&encode_url(s));
     }
 
     let mut resp = HttpResponse::Found();
@@ -404,7 +404,7 @@ button {{ width: 100%; padding: 10px; background: #e8ff47; color: #0a0a0a; borde
 fn render_login_form(
     req: &HttpRequest,
     data: &web::Data<AppState>,
-    rule: &crate::config::config::RouteRule,
+    rule: &RouteRule,
     error: Option<&str>,
 ) -> HttpResponse {
     let auth_action = format!("/oidc/authorize?{}", req.query_string());
@@ -473,11 +473,7 @@ fn render_login_form(
                 // footer or similar. `username` is always `None` here
                 // specifically — this function only ever runs before
                 // anyone's authenticated.
-                page = crate::network::proxy::substitute_proxyauth_tags(
-                    &page,
-                    None,
-                    csrf_token.as_deref(),
-                );
+                page = substitute_proxyauth_tags(&page, None, csrf_token.as_deref());
                 page
             }
             Err(e) => {

@@ -1,11 +1,30 @@
-use crate::cli::command::{Cli, Commands, QuickstartAction};
+use crate::acme::{
+    ManagedVhost, RenewOutcome, check_and_maybe_renew, collect_all_vhost_certs,
+    collect_managed_vhosts, find_vhost_cert_paths, names_sharing_cert, read_cert_info,
+    renew::{needs_dns01, renew_certificate},
+};
+use crate::cli::audit::{
+    load_routes_for_cli, print_check_access, print_check_routes, print_groups, print_roles,
+    print_routes_audit, print_users,
+};
+use crate::cli::command::{AntibotAction, CertbotAction, Cli, Commands, QuickstartAction};
+use crate::cli::quickstart::{run_users, run_vhost, run_vhost_access};
 use crate::config::config::{AppConfig, EmailEntry, User, load_config};
 use crate::config::def_config::{
     ensure_run_user_exists, ensure_running_as, ensure_running_as_root,
     ensure_user_proxyauth_exists, peek_run_user_group, setup_proxyauth_db_directory,
     setup_proxyauth_directory, setup_proxyauth_directory_for, switch_to_user,
 };
+use crate::databases::cache::{clear_snapshot, read_snapshot, write_snapshot};
+use crate::databases::db::{
+    ensure_schema, load_users, mark_user_deleted, upsert_user, with_connection,
+};
 use crate::keystore::export::export_as_file;
+use crate::network::proxy::find_vhost_route;
+use crate::network::stats::{ProxyStatsResponse, STATS_SOCKET_PATH};
+use crate::reset::db::{ResetKind, create_token};
+use crate::smtp::smtp::SmtpClient;
+use crate::token::reset_password::find_user_email;
 use argon2::{Argon2, PasswordHasher};
 use clap::Parser;
 use reqwest::{
@@ -117,9 +136,9 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             ensure_running_as(config.effective_run_user());
 
             let result = match action {
-                QuickstartAction::Vhost => crate::cli::quickstart::run_vhost(),
-                QuickstartAction::Users => crate::cli::quickstart::run_users(&config),
-                QuickstartAction::VhostAccess => crate::cli::quickstart::run_vhost_access(),
+                QuickstartAction::Vhost => run_vhost(),
+                QuickstartAction::Users => run_users(&config),
+                QuickstartAction::VhostAccess => run_vhost_access(),
             };
 
             if let Err(e) = result {
@@ -187,7 +206,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             // socket's own filesystem permissions (0600, inside
             // /opt/proxyauth which is itself 700) are the
             // authentication.
-            let socket_path = crate::network::stats::STATS_SOCKET_PATH;
+            let socket_path = STATS_SOCKET_PATH;
             let mut stream = match tokio::net::UnixStream::connect(socket_path).await {
                 Ok(s) => s,
                 Err(e) => {
@@ -205,7 +224,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
 
-            match serde_json::from_slice::<crate::network::stats::ProxyStatsResponse>(&buf) {
+            match serde_json::from_slice::<ProxyStatsResponse>(&buf) {
                 Ok(resp) => {
                     println!("requests/sec (last):  {}", resp.requests_per_second);
                     println!("avg req/sec (10s):     {:.2}", resp.avg_rps_10s);
@@ -232,16 +251,16 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             // Bans live in the server's memory: the command goes
             // through its local socket (permissions 0600).
             let command = match &action {
-                crate::cli::command::AntibotAction::Unban { ip } => {
+                AntibotAction::Unban { ip } => {
                     if ip.trim().parse::<std::net::IpAddr>().is_err() {
                         eprintln!("{ip:?} is not an IPv4 or IPv6 address");
                         std::process::exit(2);
                     }
                     format!("ANTIBOT UNBAN {}\n", ip.trim())
                 }
-                crate::cli::command::AntibotAction::List => "ANTIBOT LIST\n".to_string(),
+                AntibotAction::List => "ANTIBOT LIST\n".to_string(),
             };
-            let socket_path = crate::network::stats::STATS_SOCKET_PATH;
+            let socket_path = STATS_SOCKET_PATH;
             let mut stream = match tokio::net::UnixStream::connect(socket_path).await {
                 Ok(s) => s,
                 Err(e) => {
@@ -270,7 +289,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
             match action {
-                crate::cli::command::AntibotAction::Unban { .. } => {
+                AntibotAction::Unban { .. } => {
                     let ip = v["ip"].as_str().unwrap_or_default();
                     let vhosts: Vec<&str> = v["vhosts"]
                         .as_array()
@@ -282,7 +301,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                         println!("{ip} unbanned on: {}", vhosts.join(", "));
                     }
                 }
-                crate::cli::command::AntibotAction::List => {
+                AntibotAction::List => {
                     let bans = v["bans"].as_array().cloned().unwrap_or_default();
                     if bans.is_empty() {
                         println!("no address is banned");
@@ -338,9 +357,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             // from the real database and vanish on the next successful
             // sync, giving a false impression the user was actually
             // created.
-            if let Err(e) = crate::databases::db::with_connection(db_cfg, |conn| {
-                crate::databases::db::ensure_schema(conn)
-            }) {
+            if let Err(e) = with_connection(db_cfg, ensure_schema) {
                 eprintln!("Database is not reachable — cannot write a user: {e}");
                 std::process::exit(1);
             }
@@ -399,9 +416,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                 must_change_password: *must_change_password,
             };
 
-            crate::databases::db::with_connection(db_cfg, |conn| {
-                crate::databases::db::upsert_user(conn, &user)
-            })?;
+            with_connection(db_cfg, |conn| upsert_user(conn, &user))?;
             println!(
                 "User '{}' written to the database (revived if it was previously soft-deleted).",
                 username
@@ -427,9 +442,9 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
 
             // Same reasoning as db-add-user above — this must hit the
             // real database, never the local read-only fallback cache.
-            match crate::databases::db::with_connection(db_cfg, |conn| {
-                crate::databases::db::ensure_schema(conn)?;
-                crate::databases::db::mark_user_deleted(conn, username)
+            match with_connection(db_cfg, |conn| {
+                ensure_schema(conn)?;
+                mark_user_deleted(conn, username)
             }) {
                 Ok(()) => {}
                 Err(e) => {
@@ -461,7 +476,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             };
 
-            let cached = match crate::databases::cache::read_snapshot() {
+            let cached = match read_snapshot() {
                 Ok(users) if !users.is_empty() => users,
                 Ok(_) => {
                     eprintln!("Local cache is empty — nothing to restore.");
@@ -478,14 +493,11 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             // else if it's unreachable. Everything here — the existing-
             // users check, the force gate, and the restore loop — runs
             // as one unit against the same connection.
-            let restore_result = crate::databases::db::with_connection(db_cfg, |conn| {
-                crate::databases::db::ensure_schema(conn)?;
+            let restore_result = with_connection(db_cfg, |conn| {
+                ensure_schema(conn)?;
 
                 let existing: std::collections::HashSet<String> =
-                    crate::databases::db::load_users(conn)?
-                        .into_iter()
-                        .map(|u| u.username)
-                        .collect();
+                    load_users(conn)?.into_iter().map(|u| u.username).collect();
 
                 if !existing.is_empty() && !force {
                     return Err(format!(
@@ -496,7 +508,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
 
                 let mut restored = 0u32;
                 for user in &cached {
-                    crate::databases::db::upsert_user(conn, user)
+                    upsert_user(conn, user)
                         .map_err(|e| format!("Failed to restore user '{}': {e}", user.username))?;
                     restored += 1;
                 }
@@ -526,7 +538,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             switch_to_user(config.effective_run_user())?;
             ensure_running_as(config.effective_run_user());
 
-            match crate::databases::cache::clear_snapshot() {
+            match clear_snapshot() {
                 Ok(()) => {
                     println!(
                         "Local cache cleared. It will be repopulated on the next successful full database read."
@@ -558,9 +570,9 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             // fresh read, never a fallback to the cache we're about to
             // overwrite (that would just be writing the cache back to
             // itself).
-            let users = match crate::databases::db::with_connection(db_cfg, |conn| {
-                crate::databases::db::ensure_schema(conn)?;
-                crate::databases::db::load_users(conn)
+            let users = match with_connection(db_cfg, |conn| {
+                ensure_schema(conn)?;
+                load_users(conn)
             }) {
                 Ok(u) => u,
                 Err(e) => {
@@ -570,9 +582,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             };
 
             if users.is_empty() && !*force {
-                let existing_count = crate::databases::cache::read_snapshot()
-                    .map(|u| u.len())
-                    .unwrap_or(0);
+                let existing_count = read_snapshot().map(|u| u.len()).unwrap_or(0);
                 if existing_count > 0 {
                     eprintln!(
                         "Database returned 0 users, but the local cache currently has {existing_count} — refusing to overwrite it with an empty snapshot without --force."
@@ -585,7 +595,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             let count = users.len();
-            if let Err(e) = crate::databases::cache::write_snapshot(&users) {
+            if let Err(e) = write_snapshot(&users) {
                 eprintln!("Failed to write the local cache: {e}");
                 std::process::exit(1);
             }
@@ -613,17 +623,14 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             // using something else instead could send the email via
             // the wrong SMTP server without any indication that happened.
             let vhost_route = if let Some(vhost_name) = vhost {
-                let routes = match crate::cli::audit::load_routes_for_cli() {
+                let routes = match load_routes_for_cli() {
                     Ok(r) => r,
                     Err(e) => {
                         eprintln!("{e}");
                         std::process::exit(1);
                     }
                 };
-                match crate::network::proxy::find_vhost_route(
-                    Some(vhost_name.as_str()),
-                    &routes.routes,
-                ) {
+                match find_vhost_route(Some(vhost_name.as_str()), &routes.routes) {
                     Some(r) => Some(r.clone()),
                     None => {
                         eprintln!(
@@ -670,7 +677,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             let combined_users = config.combined_users();
-            let email = crate::token::reset_password::find_user_email(&combined_users, username);
+            let email = find_user_email(&combined_users, username);
             let user_exists = combined_users.iter().any(|u| &u.username == username);
 
             if !user_exists {
@@ -697,11 +704,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
 
             // 1 hour is generous enough for someone to check their
             // email without the link staying valid indefinitely.
-            let token = match crate::reset::db::create_token(
-                username,
-                crate::reset::db::ResetKind::AdminReset,
-                3600,
-            ) {
+            let token = match create_token(username, ResetKind::AdminReset, 3600) {
                 Ok(t) => t,
                 Err(e) => {
                     eprintln!("Failed to generate a reset token: {e}");
@@ -716,7 +719,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             };
             let reset_link = format!("{page_change_password}{separator}token={token}");
 
-            let client = match crate::smtp::smtp::SmtpClient::new(&smtp_cfg) {
+            let client = match SmtpClient::new(&smtp_cfg) {
                 Ok(c) => c,
                 Err(e) => {
                     eprintln!("Failed to set up the SMTP client: {e}");
@@ -796,7 +799,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             // whichever user the running server itself uses.
             switch_to_user(config.effective_run_user())?;
             ensure_running_as(config.effective_run_user());
-            let routes = match crate::cli::audit::load_routes_for_cli() {
+            let routes = match load_routes_for_cli() {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("{e}");
@@ -805,9 +808,9 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             };
 
             match action {
-                crate::cli::command::CertbotAction::Renew { vhost, force } => {
+                CertbotAction::Renew { vhost, force } => {
                     if vhost.eq_ignore_ascii_case("all") {
-                        let managed = crate::acme::collect_managed_vhosts(&routes.routes);
+                        let managed = collect_managed_vhosts(&routes.routes);
                         if managed.is_empty() {
                             println!(
                                 "No vhost has both certbot_renew: true and a usable vhost_cert configured — nothing to renew."
@@ -818,19 +821,17 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                         let mut any_failed = false;
                         for mv in &managed {
                             print!("{}: ", mv.display_names());
-                            match crate::acme::check_and_maybe_renew(mv, &config.acme, *force, true)
-                                .await
-                            {
-                                crate::acme::RenewOutcome::NotDue { days_left } => {
+                            match check_and_maybe_renew(mv, &config.acme, *force, true).await {
+                                RenewOutcome::NotDue { days_left } => {
                                     println!(
                                         "not due ({days_left} day(s) left, renew_before_days: {})",
                                         config.acme.renew_before_days
                                     );
                                 }
-                                crate::acme::RenewOutcome::Renewed => {
+                                RenewOutcome::Renewed => {
                                     println!("renewed");
                                 }
-                                crate::acme::RenewOutcome::Failed(e) => {
+                                RenewOutcome::Failed(e) => {
                                     println!("FAILED — currently valid certificate kept: {e}");
                                     any_failed = true;
                                 }
@@ -839,8 +840,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                         std::process::exit(if any_failed { 1 } else { 0 });
                     }
 
-                    let Some((cert_path, key_path)) =
-                        crate::acme::find_vhost_cert_paths(&routes.routes, vhost)
+                    let Some((cert_path, key_path)) = find_vhost_cert_paths(&routes.routes, vhost)
                     else {
                         eprintln!(
                             "No vhost_cert (cert/key) configured for '{vhost}' in routes.yml — nothing to renew into. Set vhost_cert on a route listing this vhost first. (Use 'all' to renew every certbot_renew: true vhost at once.)"
@@ -852,8 +852,8 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                     // group: reissuing just this name would overwrite
                     // the shared cert file with one no longer covering
                     // its siblings.
-                    let names = crate::acme::names_sharing_cert(&routes.routes, &cert_path);
-                    let mv = crate::acme::ManagedVhost {
+                    let names = names_sharing_cert(&routes.routes, &cert_path);
+                    let mv = ManagedVhost {
                         names: if names.is_empty() {
                             vec![vhost.to_ascii_lowercase()]
                         } else {
@@ -869,22 +869,21 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                         );
                     }
 
-                    if crate::acme::renew::needs_dns01(&mv.names) {
+                    if needs_dns01(&mv.names) {
                         println!(
                             "This certificate includes a wildcard — validation will be manual (DNS-01)."
                         );
                     }
 
-                    match crate::acme::check_and_maybe_renew(&mv, &config.acme, *force, true).await
-                    {
-                        crate::acme::RenewOutcome::NotDue { days_left } => {
+                    match check_and_maybe_renew(&mv, &config.acme, *force, true).await {
+                        RenewOutcome::NotDue { days_left } => {
                             println!(
                                 "'{vhost}' has {days_left} day(s) left (renew_before_days: {}) — not due yet. Use --force to renew anyway.",
                                 config.acme.renew_before_days
                             );
                             std::process::exit(0);
                         }
-                        crate::acme::RenewOutcome::Renewed => {
+                        RenewOutcome::Renewed => {
                             println!(
                                 "Renewed successfully -> {} / {}",
                                 mv.cert_path.display(),
@@ -892,7 +891,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                             );
                             std::process::exit(0);
                         }
-                        crate::acme::RenewOutcome::Failed(e) => {
+                        RenewOutcome::Failed(e) => {
                             eprintln!(
                                 "Renewal failed for '{vhost}' — the currently valid certificate keeps being used: {e}"
                             );
@@ -901,14 +900,12 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
 
-                crate::cli::command::CertbotAction::Check { vhost } => {
-                    let targets: Vec<crate::acme::ManagedVhost> = if vhost
-                        .eq_ignore_ascii_case("all")
-                    {
-                        crate::acme::collect_all_vhost_certs(&routes.routes)
+                CertbotAction::Check { vhost } => {
+                    let targets: Vec<ManagedVhost> = if vhost.eq_ignore_ascii_case("all") {
+                        collect_all_vhost_certs(&routes.routes)
                     } else {
-                        match crate::acme::find_vhost_cert_paths(&routes.routes, vhost) {
-                            Some((cert_path, key_path)) => vec![crate::acme::ManagedVhost {
+                        match find_vhost_cert_paths(&routes.routes, vhost) {
+                            Some((cert_path, key_path)) => vec![ManagedVhost {
                                 names: vec![vhost.to_ascii_lowercase()],
                                 cert_path,
                                 key_path,
@@ -934,7 +931,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         println!("{}", mv.display_names());
                         println!("  cert file:  {}", mv.cert_path.display());
-                        match crate::acme::read_cert_info(&mv.cert_path) {
+                        match read_cert_info(&mv.cert_path) {
                             Ok(info) => {
                                 println!("  subject:    {}", info.subject);
                                 println!("  issuer:     {}", info.issuer);
@@ -955,9 +952,8 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(if any_error { 1 } else { 0 });
                 }
 
-                crate::cli::command::CertbotAction::New { vhost } => {
-                    let Some((cert_path, key_path)) =
-                        crate::acme::find_vhost_cert_paths(&routes.routes, vhost)
+                CertbotAction::New { vhost } => {
+                    let Some((cert_path, key_path)) = find_vhost_cert_paths(&routes.routes, vhost)
                     else {
                         eprintln!(
                             "No vhost_cert (cert/key) configured for '{vhost}' in routes.yml — set that first, then run this again."
@@ -972,7 +968,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                     // would write a single-SAN certificate into a path
                     // its siblings also serve from, leaving them
                     // covered by a certificate that doesn't name them.
-                    let names = crate::acme::names_sharing_cert(&routes.routes, &cert_path);
+                    let names = names_sharing_cert(&routes.routes, &cert_path);
                     let names = if names.is_empty() {
                         vec![vhost.to_ascii_lowercase()]
                     } else {
@@ -989,20 +985,13 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                         println!("Issuing a new certificate for '{vhost}'...");
                     }
 
-                    if crate::acme::renew::needs_dns01(&names) {
+                    if needs_dns01(&names) {
                         println!(
                             "This certificate includes a wildcard — validation will be manual (DNS-01)."
                         );
                     }
 
-                    match crate::acme::renew::renew_certificate(
-                        &names,
-                        &cert_path,
-                        &key_path,
-                        &config.acme,
-                        true,
-                    )
-                    .await
+                    match renew_certificate(&names, &cert_path, &key_path, &config.acme, true).await
                     {
                         Ok(()) => {
                             println!(
@@ -1033,7 +1022,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             switch_to_user(config.effective_run_user())?;
             ensure_running_as(config.effective_run_user());
 
-            let routes = match crate::cli::audit::load_routes_for_cli() {
+            let routes = match load_routes_for_cli() {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("{e}");
@@ -1041,7 +1030,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                 }
             };
 
-            crate::cli::audit::print_routes_audit(&config, &routes);
+            print_routes_audit(&config, &routes);
             std::process::exit(0);
         }
 
@@ -1054,7 +1043,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             switch_to_user(config.effective_run_user())?;
             ensure_running_as(config.effective_run_user());
 
-            let routes = match crate::cli::audit::load_routes_for_cli() {
+            let routes = match load_routes_for_cli() {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("{e}");
@@ -1067,7 +1056,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             // (e.g. "if I add alice with these groups, what would she
             // reach?"), so this deliberately doesn't reject unknown
             // usernames the way ResetPassword does.
-            crate::cli::audit::print_check_access(&config, &routes, username);
+            print_check_access(&config, &routes, username);
             std::process::exit(0);
         }
 
@@ -1080,7 +1069,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             switch_to_user(config.effective_run_user())?;
             ensure_running_as(config.effective_run_user());
 
-            let routes = match crate::cli::audit::load_routes_for_cli() {
+            let routes = match load_routes_for_cli() {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("{e}");
@@ -1088,7 +1077,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                 }
             };
 
-            crate::cli::audit::print_check_routes(&config, &routes);
+            print_check_routes(&config, &routes);
             std::process::exit(0);
         }
 
@@ -1101,7 +1090,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             switch_to_user(config.effective_run_user())?;
             ensure_running_as(config.effective_run_user());
 
-            let routes = match crate::cli::audit::load_routes_for_cli() {
+            let routes = match load_routes_for_cli() {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("{e}");
@@ -1109,7 +1098,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                 }
             };
 
-            crate::cli::audit::print_users(&config, &routes, *list);
+            print_users(&config, &routes, *list);
             std::process::exit(0);
         }
 
@@ -1122,7 +1111,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             switch_to_user(config.effective_run_user())?;
             ensure_running_as(config.effective_run_user());
 
-            let routes = match crate::cli::audit::load_routes_for_cli() {
+            let routes = match load_routes_for_cli() {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("{e}");
@@ -1130,7 +1119,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                 }
             };
 
-            crate::cli::audit::print_groups(&config, &routes, *list);
+            print_groups(&config, &routes, *list);
             std::process::exit(0);
         }
 
@@ -1143,7 +1132,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             switch_to_user(config.effective_run_user())?;
             ensure_running_as(config.effective_run_user());
 
-            let routes = match crate::cli::audit::load_routes_for_cli() {
+            let routes = match load_routes_for_cli() {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("{e}");
@@ -1151,7 +1140,7 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                 }
             };
 
-            crate::cli::audit::print_roles(&config, &routes, *list);
+            print_roles(&config, &routes, *list);
             std::process::exit(0);
         }
     }

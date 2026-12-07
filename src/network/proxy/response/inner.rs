@@ -1,5 +1,14 @@
 use super::*;
 
+use crate::acme::challenge::{extract_token, lookup as challenge_lookup};
+use crate::hyper_web::http::Method;
+use crate::proto::oidc_provider::authorize::authorize_handler;
+use crate::proto::oidc_provider::discovery::{discovery_handler, jwks_handler};
+use crate::proto::oidc_provider::logout::end_session_handler;
+use crate::proto::oidc_provider::token::token_handler;
+use crate::proto::oidc_provider::userinfo::userinfo_handler;
+use crate::token::auth::existing_session_response;
+
 pub async fn global_proxy_inner(
     req: HttpRequest,
     body: web::Bytes,
@@ -29,12 +38,12 @@ pub async fn global_proxy_inner(
     // something for this exact (vhost, token) pair — see
     // `acme::challenge`'s module doc comment for why this is a
     // separate overlay rather than a real routes.yml entry.
-    if req.method() == crate::hyper_web::http::Method::GET
-        && let Some(token) = crate::acme::challenge::extract_token(req.path())
+    if req.method() == Method::GET
+        && let Some(token) = extract_token(req.path())
     {
         let host = req.connection_info().host().to_string();
         let vhost = normalize_host(&host);
-        if let Some(key_authorization) = crate::acme::challenge::lookup(&vhost, token) {
+        if let Some(key_authorization) = challenge_lookup(&vhost, token) {
             return Ok(HttpResponse::Ok()
                 .content_type("application/octet-stream")
                 .body(key_authorization));
@@ -142,7 +151,7 @@ pub async fn global_proxy_inner(
     // (server-to-server) further down, `/oidc/userinfo` alongside
     // discovery/jwks since it's also Bearer-token-only with no
     // session/browser involvement.
-    if req.method() == crate::hyper_web::http::Method::GET {
+    if req.method() == Method::GET {
         let path = req.path();
         if (path == "/.well-known/openid-configuration" || path == "/oidc/jwks.json")
             && let Some(host) = request_host(&req)
@@ -151,9 +160,9 @@ pub async fn global_proxy_inner(
         {
             let issuer = format!("https://{host}");
             let mut resp = if path == "/oidc/jwks.json" {
-                crate::proto::oidc_provider::discovery::jwks_handler()
+                jwks_handler()
             } else {
-                crate::proto::oidc_provider::discovery::discovery_handler(&issuer)
+                discovery_handler(&issuer)
             };
             apply_custom_headers(&mut resp, rule);
             return Ok(resp);
@@ -168,9 +177,7 @@ pub async fn global_proxy_inner(
             && let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes)
             && rule.oidc.is_some()
         {
-            let mut resp =
-                crate::proto::oidc_provider::userinfo::userinfo_handler(req.clone(), data.clone())
-                    .await;
+            let mut resp = userinfo_handler(req.clone(), data.clone()).await;
             apply_custom_headers(&mut resp, rule);
             return Ok(resp);
         }
@@ -182,9 +189,7 @@ pub async fn global_proxy_inner(
             && let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes)
             && rule.oidc.is_some()
         {
-            let mut resp =
-                crate::proto::oidc_provider::logout::end_session_handler(req.clone(), data.clone())
-                    .await;
+            let mut resp = end_session_handler(req.clone(), data.clone()).await;
             apply_custom_headers(&mut resp, rule);
             return Ok(resp);
         }
@@ -204,18 +209,12 @@ pub async fn global_proxy_inner(
     // back to this same URL — see `authorize::render_login_form`) —
     // it can't live inside the GET-only block above for that reason.
     if req.path() == "/oidc/authorize"
-        && (req.method() == crate::hyper_web::http::Method::GET
-            || req.method() == crate::hyper_web::http::Method::POST)
+        && (req.method() == Method::GET || req.method() == Method::POST)
         && let Some(host) = request_host(&req)
         && let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes)
         && rule.oidc.is_some()
     {
-        let mut resp = crate::proto::oidc_provider::authorize::authorize_handler(
-            req.clone(),
-            body,
-            data.clone(),
-        )
-        .await;
+        let mut resp = authorize_handler(req.clone(), body, data.clone()).await;
         apply_custom_headers(&mut resp, rule);
         return Ok(resp);
     }
@@ -225,20 +224,18 @@ pub async fn global_proxy_inner(
     // detour to consider here the way `/oidc/authorize` has. Same
     // oidc-configured-vhost gate as every other interception in this
     // block.
-    if req.method() == crate::hyper_web::http::Method::POST
+    if req.method() == Method::POST
         && req.path() == "/oidc/token"
         && let Some(host) = request_host(&req)
         && let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes)
         && rule.oidc.is_some()
     {
-        let mut resp =
-            crate::proto::oidc_provider::token::token_handler(req.clone(), body, data.clone())
-                .await;
+        let mut resp = token_handler(req.clone(), body, data.clone()).await;
         apply_custom_headers(&mut resp, rule);
         return Ok(resp);
     }
 
-    if req.method() == crate::hyper_web::http::Method::OPTIONS {
+    if req.method() == Method::OPTIONS {
         // The OIDC provider's own discovery/JWKS documents are meant
         // to be publicly, universally fetchable — see
         // `proto::oidc_provider::discovery`'s own reasoning for why
@@ -381,7 +378,7 @@ pub async fn global_proxy_inner(
     // configured, so the historical layout keeps its behaviour.
     if early_session_cookie_enabled
         && is_login_page(path, early_vhost_route, &data.config)
-        && let Some(resp) = crate::token::auth::existing_session_response(&req, &data, &ip).await
+        && let Some(resp) = existing_session_response(&req, &data, &ip).await
     {
         return Ok(resp);
     }

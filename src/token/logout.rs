@@ -1,21 +1,19 @@
 use crate::AppState;
-use crate::hyper_web::{HttpRequest, HttpResponse, http::header, http::header::ContentType, web};
+use crate::hyper_web::{
+    Error, HttpRequest, HttpResponse, Responder, http::header, http::header::ContentType, web,
+};
+use crate::network::proxy::{client_ip, find_vhost_route, global_proxy, request_host};
 use crate::revoke::load::{logout_record_until, revoke_token};
+use crate::token::refresh::retire_predecessor_now;
 use crate::token::security::{now_secs, validate_session};
 use time::{OffsetDateTime, format_description::well_known::Rfc2822};
 use tracing::warn;
 
-pub async fn logout_options(
-    req: HttpRequest,
-    data: web::Data<AppState>,
-) -> impl crate::hyper_web::Responder {
+pub async fn logout_options(req: HttpRequest, data: web::Data<AppState>) -> impl Responder {
     let origin_header = req.headers().get(header::ORIGIN);
     let origin = origin_header.and_then(|v| v.to_str().ok());
 
-    let vhost_route = crate::network::proxy::find_vhost_route(
-        crate::network::proxy::request_host(&req).as_deref(),
-        &data.routes.routes,
-    );
+    let vhost_route = find_vhost_route(request_host(&req).as_deref(), &data.routes.routes);
     let allowed = vhost_route
         .and_then(|r| r.resolved_cors_origins(&data.config))
         .or(data.config.cors_origins.as_ref());
@@ -54,14 +52,11 @@ pub async fn logout_dispatch(
     req: HttpRequest,
     body: web::Bytes,
     data: web::Data<AppState>,
-) -> Result<HttpResponse, crate::hyper_web::Error> {
-    let vhost_route = crate::network::proxy::find_vhost_route(
-        crate::network::proxy::request_host(&req).as_deref(),
-        &data.routes.routes,
-    );
+) -> Result<HttpResponse, Error> {
+    let vhost_route = find_vhost_route(request_host(&req).as_deref(), &data.routes.routes);
 
     if vhost_route.map(|r| r.oidc.is_some()).unwrap_or(false) {
-        return crate::network::proxy::global_proxy(req, body, data).await;
+        return global_proxy(req, body, data).await;
     }
 
     Ok(logout_session(req, data).await)
@@ -75,7 +70,7 @@ pub async fn logout_session(req: HttpRequest, data: web::Data<AppState>) -> Http
     // indefinitely. We now best-effort revoke the token server-side too,
     // via the same revoke_token() used by /adm/revoke.
     if let Some(cookie) = req.cookie("session_token") {
-        let ip = crate::network::proxy::client_ip(&req, &data.config)
+        let ip = client_ip(&req, &data.config)
             .map(|i| i.to_string())
             .unwrap_or_else(|| "-".to_string());
 
@@ -84,7 +79,7 @@ pub async fn logout_session(req: HttpRequest, data: web::Data<AppState>) -> Http
                 // A token issued by a renewal: the one it replaced may
                 // still be inside its grace period. End it too.
                 if let Some(previous) = &session.data.previous_token_id {
-                    crate::token::refresh::retire_predecessor_now(
+                    retire_predecessor_now(
                         previous,
                         data.config.token_expiry_seconds.max(0) as u64,
                         &data.revoked_tokens,
@@ -117,10 +112,7 @@ pub async fn logout_session(req: HttpRequest, data: web::Data<AppState>) -> Http
         expires_str
     );
 
-    let vhost_route = crate::network::proxy::find_vhost_route(
-        crate::network::proxy::request_host(&req).as_deref(),
-        &data.routes.routes,
-    );
+    let vhost_route = find_vhost_route(request_host(&req).as_deref(), &data.routes.routes);
     let logout_redirect_url = vhost_route
         .and_then(|r| r.resolved_logout_redirect_url(&data.config))
         .or(data.config.logout_redirect_url.as_deref());

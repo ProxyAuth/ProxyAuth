@@ -1,7 +1,17 @@
 use super::headers::{SessionCheck, check_backend_session, is_secure_request};
 use crate::config::config::RouteRule;
-use crate::hyper_web::{HttpRequest, HttpResponse, http::header, web};
+use crate::hyper_web::{
+    HttpRequest, HttpResponse, HttpResponseBuilder,
+    http::{
+        StatusCode,
+        header::{self, COOKIE, HeaderName, HeaderValue},
+    },
+    web,
+};
 use crate::network::canonical_url::canonicalize_path_for_match;
+use crate::network::websocket::normalize_target_url;
+use crate::token::csrf::make_csrf_token;
+use crate::token::security::validate_token;
 use crate::{AppConfig, AppState};
 
 use crate::network::ipnet::IpNet;
@@ -19,9 +29,9 @@ use tracing::warn;
 /// and the session was lost as soon as another cookie (a consent manager,
 /// analytics…) arrived before `session_token`. Other cookies are neither
 /// read nor modified here.
-pub fn request_cookie<'a>(req: &'a crate::hyper_web::HttpRequest, name: &str) -> Option<&'a str> {
+pub fn request_cookie<'a>(req: &'a HttpRequest, name: &str) -> Option<&'a str> {
     req.headers()
-        .get_all(crate::hyper_web::http::header::COOKIE)
+        .get_all(COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|line| line.split(';'))
@@ -33,10 +43,10 @@ pub fn request_cookie<'a>(req: &'a crate::hyper_web::HttpRequest, name: &str) ->
 
 /// All `Cookie` lines joined into one (`a=1; b=2`), as it must be copied
 /// onto an outbound HTTP/1.1 request. None without a cookie.
-pub fn joined_cookie_header(req: &crate::hyper_web::HttpRequest) -> Option<String> {
+pub fn joined_cookie_header(req: &HttpRequest) -> Option<String> {
     let parts: Vec<&str> = req
         .headers()
-        .get_all(crate::hyper_web::http::header::COOKIE)
+        .get_all(COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .map(str::trim)
@@ -73,9 +83,8 @@ pub fn reset_routes_order_impl() {
     ORDERED_ROUTE_IDX_SRC.store(0, std::sync::atomic::Ordering::SeqCst);
 }
 
-pub fn to_actix_status(s: hyper::StatusCode) -> crate::hyper_web::http::StatusCode {
-    crate::hyper_web::http::StatusCode::from_u16(s.as_u16())
-        .unwrap_or(crate::hyper_web::http::StatusCode::INTERNAL_SERVER_ERROR)
+pub fn to_actix_status(s: hyper::StatusCode) -> StatusCode {
+    StatusCode::from_u16(s.as_u16()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 pub fn norm_len(prefix: &str) -> usize {
@@ -353,7 +362,7 @@ pub fn build_regex_target(re: &Regex, template: &str, path: &str) -> String {
 /// the target-building code uses. `None` if `s` doesn't parse as a URI
 /// at all.
 pub fn authority_of(s: &str) -> Option<String> {
-    let normalized = crate::network::websocket::normalize_target_url(s.to_string());
+    let normalized = normalize_target_url(s.to_string());
     Uri::from_str(&normalized)
         .ok()
         .and_then(|u| u.authority().map(|a| a.to_string()))
@@ -460,10 +469,7 @@ pub fn normalize_host(host: &str) -> String {
 /// here always wins over anything the backend itself might have sent
 /// for the same header name (`insert_header` replaces rather than
 /// appending a duplicate).
-pub fn apply_custom_headers_builder(
-    builder: &mut crate::hyper_web::HttpResponseBuilder,
-    rule: &RouteRule,
-) {
+pub fn apply_custom_headers_builder(builder: &mut HttpResponseBuilder, rule: &RouteRule) {
     for (name, value) in &rule.headers {
         // Validated explicitly rather than handed straight to
         // `insert_header`: actix doesn't panic on a malformed
@@ -474,8 +480,8 @@ pub fn apply_custom_headers_builder(
         // skipped on its own with a warning logged, which is what
         // this achieves instead.
         if let (Ok(header_name), Ok(header_value)) = (
-            crate::hyper_web::http::header::HeaderName::from_bytes(name.as_bytes()),
-            crate::hyper_web::http::header::HeaderValue::from_str(value),
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
         ) {
             builder.insert_header((header_name, header_value));
         } else {
@@ -661,8 +667,8 @@ pub fn login_page_redirect(target: &str, clear_session: bool) -> HttpResponse {
 pub fn apply_custom_headers(resp: &mut HttpResponse, rule: &RouteRule) {
     for (name, value) in &rule.headers {
         if let (Ok(header_name), Ok(header_value)) = (
-            crate::hyper_web::http::header::HeaderName::from_bytes(name.as_bytes()),
-            crate::hyper_web::http::header::HeaderValue::from_str(value),
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
         ) {
             resp.headers_mut().insert(header_name, header_value);
         } else {
@@ -700,10 +706,10 @@ pub async fn extract_username_for_tags(
             if !is_secure_request(req, &data.config) {
                 return None;
             }
-            crate::network::proxy::request_cookie(req, "session_token").map(str::to_string)
+            request_cookie(req, "session_token").map(str::to_string)
         })?;
 
-    match crate::token::security::validate_token(&token, data, &data.config, ip).await {
+    match validate_token(&token, data, &data.config, ip).await {
         Ok((username, _token_id, time_expire)) if time_expire > 0 => Some(username),
         _ => None,
     }
@@ -896,7 +902,7 @@ pub async fn apply_hidden_blocks(
 /// generate. See `tests_network/proxy.rs` for the regression test.
 pub fn resolve_tag_csrf_token(rule: &RouteRule, config: &AppConfig) -> Option<String> {
     rule.csrf_enabled(config)
-        .then(|| crate::token::csrf::make_csrf_token(&config.secret))
+        .then(|| make_csrf_token(&config.secret))
 }
 
 /// A route with an empty `vhost` list is a catch-all — it matches

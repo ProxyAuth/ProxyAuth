@@ -1,9 +1,15 @@
 use crate::AppState;
 use crate::config::config::BackendConfig;
 use crate::config::config::BackendInput;
+use crate::config::internal_cache::CachePolicy;
 use crate::hyper_web::rt::time::timeout;
 use crate::hyper_web::{HttpRequest, HttpResponse, web};
+use crate::network::fs_cache::{kind, pool_for, read_to_string};
 use crate::network::loadbalancing::forward_failover;
+use crate::network::proxy::{
+    client_ip, extract_username_for_tags, find_route_for_redirect_path, find_vhost_route,
+    joined_cookie_header, request_host, resolve_tag_csrf_token, substitute_proxyauth_tags,
+};
 use crate::network::shared_client::BoxBody;
 use crate::network::shared_client::ClientOptions;
 use crate::network::shared_client::get_or_build_client;
@@ -66,10 +72,7 @@ pub async fn render_error_page(
     data: web::Data<AppState>,
     error_text: &str,
 ) -> HttpResponse {
-    let vhost_route = crate::network::proxy::find_vhost_route(
-        crate::network::proxy::request_host(req).as_deref(),
-        &data.routes.routes,
-    );
+    let vhost_route = find_vhost_route(request_host(req).as_deref(), &data.routes.routes);
     let logout_redirect_url = vhost_route
         .and_then(|r| r.resolved_logout_redirect_url(&data.config))
         .or(data.config.logout_redirect_url.as_deref());
@@ -103,12 +106,10 @@ pub async fn render_error_page(
             (logout_url.clone(), None)
         };
 
-    let request_host_str = crate::network::proxy::request_host(req);
-    let Some(rule) = crate::network::proxy::find_route_for_redirect_path(
-        &path,
-        request_host_str.as_deref(),
-        &data.routes.routes,
-    ) else {
+    let request_host_str = request_host(req);
+    let Some(rule) =
+        find_route_for_redirect_path(&path, request_host_str.as_deref(), &data.routes.routes)
+    else {
         return HttpResponse::BadRequest().body("No matching route for logout_redirect_url path");
     };
 
@@ -121,33 +122,21 @@ pub async fn render_error_page(
     // build backend request" — the empty `target` doesn't parse into
     // anything a real HTTP request could be built against.
     if let Some(static_path) = &rule.static_path {
-        let file_path =
-            match crate::network::fs_cache::kind(std::path::Path::new(static_path)).await {
-                Ok((true, _)) => std::path::PathBuf::from(static_path),
-                _ => std::path::Path::new(static_path).join(&rule.static_index),
-            };
-        let policy = crate::config::internal_cache::CachePolicy::new(
-            &data.config.internal_cache,
-            rule.internal_cache.as_ref(),
-        );
-        return match crate::network::fs_cache::read_to_string(
-            &file_path,
-            &policy,
-            crate::network::fs_cache::pool_for(Some(rule)).as_deref(),
-        )
-        .await
-        {
+        let file_path = match kind(std::path::Path::new(static_path)).await {
+            Ok((true, _)) => std::path::PathBuf::from(static_path),
+            _ => std::path::Path::new(static_path).join(&rule.static_index),
+        };
+        let policy = CachePolicy::new(&data.config.internal_cache, rule.internal_cache.as_ref());
+        return match read_to_string(&file_path, &policy, pool_for(Some(rule)).as_deref()).await {
             Ok(html) => {
                 let mut html = toggle_error_block(html, error_text);
                 if rule.tag_proxyauth_enabled() {
-                    let ip = crate::network::proxy::client_ip(req, &data.config)
+                    let ip = client_ip(req, &data.config)
                         .map(|i| i.to_string())
                         .unwrap_or_else(|| "-".to_string());
-                    let username =
-                        crate::network::proxy::extract_username_for_tags(req, &data, &ip).await;
-                    let csrf_token =
-                        crate::network::proxy::resolve_tag_csrf_token(rule, &data.config);
-                    html = crate::network::proxy::substitute_proxyauth_tags(
+                    let username = extract_username_for_tags(req, &data, &ip).await;
+                    let csrf_token = resolve_tag_csrf_token(rule, &data.config);
+                    html = substitute_proxyauth_tags(
                         &html,
                         username.as_deref(),
                         csrf_token.as_deref(),
@@ -247,7 +236,7 @@ pub async fn render_error_page(
         rb = rb.header(USER_AGENT, ua);
     }
     // All Cookie lines joined (HTTP/2 sends one per cookie).
-    if let Some(ck) = crate::network::proxy::joined_cookie_header(req) {
+    if let Some(ck) = joined_cookie_header(req) {
         rb = rb.header(COOKIE, ck);
     }
     if let Some(al) = req
@@ -361,16 +350,12 @@ pub async fn render_error_page(
 
     html = toggle_error_block(html, error_text);
     if rule.tag_proxyauth_enabled() {
-        let ip = crate::network::proxy::client_ip(req, &data.config)
+        let ip = client_ip(req, &data.config)
             .map(|i| i.to_string())
             .unwrap_or_else(|| "-".to_string());
-        let username = crate::network::proxy::extract_username_for_tags(req, &data, &ip).await;
-        let csrf_token = crate::network::proxy::resolve_tag_csrf_token(rule, &data.config);
-        html = crate::network::proxy::substitute_proxyauth_tags(
-            &html,
-            username.as_deref(),
-            csrf_token.as_deref(),
-        );
+        let username = extract_username_for_tags(req, &data, &ip).await;
+        let csrf_token = resolve_tag_csrf_token(rule, &data.config);
+        html = substitute_proxyauth_tags(&html, username.as_deref(), csrf_token.as_deref());
     }
 
     let mut plain: bytes::Bytes = bytes::Bytes::from(html.into_bytes());

@@ -1,5 +1,10 @@
 use super::*;
 
+use crate::hyper_web::http::Method;
+use crate::network::backend_cache::{Step as CacheStep, begin as backend_cache_begin};
+use crate::network::proxy::request_cookie;
+use crate::network::websocket::{normalize_target_url, tunnel as ws_tunnel, websocket_request};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Proxy direct (no upstream proxy)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -24,7 +29,7 @@ pub async fn proxy_without_proxy(
         .and_then(|h| h.to_str().ok())
         .unwrap_or("-");
 
-    let is_head = req.method() == crate::hyper_web::http::Method::HEAD;
+    let is_head = req.method() == Method::HEAD;
 
     let add_cors_headers = |resp: &mut HttpResponseBuilder, req: &HttpRequest| {
         if let Some(origin) = req
@@ -214,7 +219,7 @@ pub async fn proxy_without_proxy(
 
     // `ws://`/`wss://` targets (forward_websocket) map to http/https for
     // ordinary requests on the same route.
-    let full_url = crate::network::websocket::normalize_target_url(target_url);
+    let full_url = normalize_target_url(target_url);
 
     // ── Client: shared global cache ──────────────────────────────────
     let client_opts = if !rule.cert.is_empty() {
@@ -265,7 +270,7 @@ pub async fn proxy_without_proxy(
                     return None;
                 }
 
-                crate::network::proxy::request_cookie(&req, "session_token")
+                request_cookie(&req, "session_token")
             });
 
         let Some(token_header) = token_header else {
@@ -521,10 +526,10 @@ pub async fn proxy_without_proxy(
     // above); only the transport changes. See `network::websocket`.
     if let Some(mode) = rule
         .forward_websocket_enabled()
-        .then(|| crate::network::websocket::websocket_request(&req))
+        .then(|| websocket_request(&req))
         .flatten()
     {
-        return Ok(crate::network::websocket::tunnel(
+        return Ok(ws_tunnel(
             &req,
             mode,
             request_builder,
@@ -586,7 +591,7 @@ pub async fn proxy_without_proxy(
 
     // ── Backend cache (`cache_backend`) ─────────────────────────────
     let mut hyper_req = hyper_req;
-    let (cached_response, cache_pending) = match crate::network::backend_cache::begin(
+    let (cached_response, cache_pending) = match backend_cache_begin(
         rule,
         hyper_req.method(),
         hyper_req.headers(),
@@ -595,14 +600,14 @@ pub async fn proxy_without_proxy(
     )
     .await
     {
-        crate::network::backend_cache::Step::Hit(r) => (Some(r), None),
-        crate::network::backend_cache::Step::Fetch(p) => {
+        CacheStep::Hit(r) => (Some(r), None),
+        CacheStep::Fetch(p) => {
             for (name, value) in p.conditional_headers() {
                 hyper_req.headers_mut().insert(name, value);
             }
             (None, Some(p))
         }
-        crate::network::backend_cache::Step::Off => (None, None),
+        CacheStep::Off => (None, None),
     };
 
     // ── Send upstream ────────────────────────────────────────────────

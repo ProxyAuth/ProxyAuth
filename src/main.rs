@@ -40,28 +40,38 @@ pub use proxyauth::totp;
 mod logs;
 mod tls;
 
+use crate::acme::challenge::{extract_token, lookup as challenge_lookup};
+use crate::acme::spawn_periodic_scan;
 use crate::adm::registry_otp::{get_otpauth_uri, get_otpauth_uri_option, reset_otp_route};
 use crate::adm::revoke::revoke_route;
 use crate::adm::stats::{get_proxy_sessions, get_proxy_stats};
 use crate::build::build_info::update_build_info;
 use crate::cli::prompt::prompt;
-use crate::hyper_web::{App, http::Method, web};
+use crate::config::config::{UrlIpLists, max_token_lifetime};
+use crate::databases::db::{purge_deleted_users_in_config, purge_deletion_log_in_config};
+use crate::hyper_web::{App, HttpRequest, HttpResponse, http::Method, web};
 use crate::keystore::import::decrypt_keystore;
 use crate::network::accesslog::{self, AccessLogger};
 use crate::network::compression::Compress;
 use crate::network::config::init_loadbalancer;
 use crate::network::cors::CorsMiddleware;
-use crate::network::proxy::init_routes;
+use crate::network::ipblocklist::refresh_all;
+use crate::network::ipnet::IpNet;
+use crate::network::proxy::{init_routes, normalize_host};
 use crate::network::stats::{RequestStats, spawn_stats_ticker};
-use crate::revoke::db::{load_revoked_tokens, start_revoked_token_ttl};
+use crate::revoke::db::{load_revoked_tokens, set_token_lifetime, start_revoked_token_ttl};
 use crate::smtp::smtp::SmtpClient;
 use crate::smtp::template::ensure_reset_template_exists;
+use crate::token::refresh::describe_policies;
+use crate::token::registry::describe_registry;
 use config::config::{AppConfig, AppState, RouteConfig, load_config};
 use config::def_config;
 use dashmap::DashMap;
 use futures_util::future::join_all;
 use jiff::tz::TimeZone;
-use logs::{ChannelLogWriter, get_logs, log_collector};
+use logs::{
+    ChannelLogWriter, ProxyAuthFileMakeWriter, get_logs, log_collector, spawn_proxyauth_log_flusher,
+};
 use network::proxy::global_proxy;
 use network::ratelimit::{RateLimiters, VhostRateLimit};
 use network::vhost_listen::{ListenPlan, VhostListenGuard};
@@ -242,16 +252,14 @@ async fn create_listener(
 /// a renewal without *something* answering there. Everything else
 /// gets redirected to HTTPS, matching what operators generally expect
 /// from port 80 anyway on an otherwise HTTPS-only site.
-async fn acme_http01_responder(
-    req: crate::hyper_web::HttpRequest,
-) -> crate::hyper_web::HttpResponse {
-    if req.method() == crate::hyper_web::http::Method::GET
-        && let Some(token) = crate::acme::challenge::extract_token(req.path())
+async fn acme_http01_responder(req: HttpRequest) -> HttpResponse {
+    if req.method() == Method::GET
+        && let Some(token) = extract_token(req.path())
     {
         let host = req.connection_info().host().to_string();
-        let vhost = crate::network::proxy::normalize_host(&host);
-        return match crate::acme::challenge::lookup(&vhost, token) {
-            Some(key_authorization) => crate::hyper_web::HttpResponse::Ok()
+        let vhost = normalize_host(&host);
+        return match challenge_lookup(&vhost, token) {
+            Some(key_authorization) => HttpResponse::Ok()
                 .append_header(("server", "ProxyAuth"))
                 .content_type("application/octet-stream")
                 .body(key_authorization),
@@ -265,15 +273,15 @@ async fn acme_http01_responder(
             // comment is here specifically to prevent
             // reintroducing: it once turned a should-be-404 into a
             // confusing 403 from an `allow_ips`-restricted route.
-            None => crate::hyper_web::HttpResponse::NotFound()
+            None => HttpResponse::NotFound()
                 .append_header(("server", "ProxyAuth"))
                 .finish(),
         };
     }
 
-    let host = crate::network::proxy::normalize_host(req.connection_info().host());
+    let host = normalize_host(req.connection_info().host());
     let location = format!("https://{host}{}", req.uri());
-    crate::hyper_web::HttpResponse::MovedPermanently()
+    HttpResponse::MovedPermanently()
         .append_header(("server", "ProxyAuth"))
         .append_header(("Location", location))
         .finish()
@@ -650,18 +658,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let Some(db_cfg) = &purge_config.databases else {
                             return;
                         };
-                        let n = crate::databases::db::purge_deleted_users_in_config(
-                            db_cfg,
-                            db_cfg.deleted_retention_secs,
-                        );
+                        let n =
+                            purge_deleted_users_in_config(db_cfg, db_cfg.deleted_retention_secs);
                         if n > 0 {
                             println!("[databases] purged {n} soft-deleted user(s)");
                         }
 
-                        let n_log = crate::databases::db::purge_deletion_log_in_config(
-                            db_cfg,
-                            db_cfg.deleted_retention_secs,
-                        );
+                        let n_log =
+                            purge_deletion_log_in_config(db_cfg, db_cfg.deleted_retention_secs);
                         if n_log > 0 {
                             println!("[databases] purged {n_log} deletion log entr(y/ies)");
                         }
@@ -710,12 +714,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_yaml::from_str(&routes_str).expect("Failed to parse routes.yml");
     let mut routes: RouteConfig = routes_parsed.expand_vhost_groups();
 
-    for line in crate::token::refresh::describe_policies(&config, &routes.routes) {
+    for line in describe_policies(&config, &routes.routes) {
         println!("{line}");
         info!("{line}");
     }
 
-    for line in crate::token::registry::describe_registry(&config, &routes.routes) {
+    for line in describe_registry(&config, &routes.routes) {
         println!("{line}");
         info!("{line}");
     }
@@ -752,10 +756,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    crate::revoke::db::set_token_lifetime(crate::config::config::max_token_lifetime(
-        &config,
-        &routes.routes,
-    ) as i64);
+    set_token_lifetime(max_token_lifetime(&config, &routes.routes) as i64);
     start_revoked_token_ttl(
         revoked_tokens.clone(),
         std::time::Duration::from_secs(15),
@@ -842,16 +843,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // fresh Arc<Vec<RouteRule>> rather than passing `routes` (the
     // Arc<RouteConfig> wrapper) directly, so this module only depends
     // on the specific piece it actually needs.
-    crate::acme::spawn_periodic_scan(Arc::new(routes.routes.clone()), config.acme.clone());
+    spawn_periodic_scan(Arc::new(routes.routes.clone()), config.acme.clone());
 
-    let ip_blocklist: Arc<arc_swap::ArcSwap<Vec<crate::network::ipnet::IpNet>>> =
+    let ip_blocklist: Arc<arc_swap::ArcSwap<Vec<IpNet>>> =
         Arc::new(arc_swap::ArcSwap::from_pointee(Vec::new()));
     // Two parts, merged into `ip_blocklist`: the `ip_blocklists`
     // sources, and (`antibots_auto`) the anti-bot `ban.export` files,
     // re-read every 15 s.
-    let bl_sources: Arc<arc_swap::ArcSwap<Vec<crate::network::ipnet::IpNet>>> =
+    let bl_sources: Arc<arc_swap::ArcSwap<Vec<IpNet>>> =
         Arc::new(arc_swap::ArcSwap::from_pointee(Vec::new()));
-    let bl_antibot: Arc<arc_swap::ArcSwap<Vec<crate::network::ipnet::IpNet>>> =
+    let bl_antibot: Arc<arc_swap::ArcSwap<Vec<IpNet>>> =
         Arc::new(arc_swap::ArcSwap::from_pointee(Vec::new()));
     let merge_blocklists = {
         let (a, b, out) = (
@@ -860,8 +861,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Arc::clone(&ip_blocklist),
         );
         move || {
-            let mut all: Vec<crate::network::ipnet::IpNet> =
-                a.load().iter().chain(b.load().iter()).copied().collect();
+            let mut all: Vec<IpNet> = a.load().iter().chain(b.load().iter()).copied().collect();
             all.sort();
             all.dedup();
             out.store(Arc::new(all));
@@ -892,13 +892,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     .map(str::trim)
                                     .filter(|l| !l.is_empty() && !l.starts_with('#'))
                                     .filter_map(|l| {
-                                        l.parse::<crate::network::ipnet::IpNet>().ok().or_else(
-                                            || {
-                                                l.parse::<std::net::IpAddr>()
-                                                    .ok()
-                                                    .map(crate::network::ipnet::IpNet::from)
-                                            },
-                                        )
+                                        l.parse::<IpNet>().ok().or_else(|| {
+                                            l.parse::<std::net::IpAddr>().ok().map(IpNet::from)
+                                        })
                                     }),
                             );
                         }
@@ -922,7 +918,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let bl_store = Arc::clone(&bl_sources);
         let bl_merge = merge_blocklists.clone();
         tokio::spawn(async move {
-            let fresh = crate::network::ipblocklist::refresh_all(&bl_config).await;
+            let fresh = refresh_all(&bl_config).await;
             println!(
                 "[ip_blocklist] loaded {} entr(y/ies) from {} source(s)",
                 fresh.len(),
@@ -940,7 +936,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             ticker.tick().await; // initial load above already covered the first fetch
             loop {
                 ticker.tick().await;
-                let fresh = crate::network::ipblocklist::refresh_all(&bl_config).await;
+                let fresh = refresh_all(&bl_config).await;
                 println!("[ip_blocklist] refreshed: {} entr(y/ies)", fresh.len());
                 bl_store.store(Arc::new(fresh));
                 bl_merge();
@@ -948,7 +944,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    let redirect_protect_url_ips: crate::config::config::UrlIpLists = Arc::new(DashMap::new());
+    let redirect_protect_url_ips: UrlIpLists = Arc::new(DashMap::new());
     let any_redirect_protect_urls = routes.routes.iter().any(|r| {
         r.redirect_protect
             .as_ref()
@@ -1160,12 +1156,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 let fmt_layer = fmt::Layer::new()
                     .with_timer(LocalTime)
-                    .with_writer(crate::logs::ProxyAuthFileMakeWriter)
+                    .with_writer(ProxyAuthFileMakeWriter)
                     .with_filter(local_filter);
 
                 base_registry.with(fmt_layer).init();
 
-                tokio::spawn(crate::logs::spawn_proxyauth_log_flusher(
+                tokio::spawn(spawn_proxyauth_log_flusher(
                     config.logging.flush_interval_ms,
                 ));
             }
