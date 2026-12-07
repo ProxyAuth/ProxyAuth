@@ -19,8 +19,8 @@ pub fn is_token_revoked(token_id: &str, revoked_tokens: &RevokedTokenMap) -> boo
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     is_rotated_out(token_id, revoked_tokens, now)
 }
 

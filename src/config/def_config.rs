@@ -561,6 +561,16 @@ pub fn create_default_file(path: &str, content: &str) -> io::Result<()> {
 
     let mut file = fs::File::create(path)?;
     file.write_all(content.as_bytes())?;
+    drop(file);
+
+    // config.json will hold token_admin, password hashes and the GeoIP
+    // key as soon as load_config enriches it: create it owner-only from
+    // the start instead of waiting for the first write-back.
+    #[cfg(unix)]
+    if path.ends_with(".json") {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
 
     println!("Default config written to {}", path);
 

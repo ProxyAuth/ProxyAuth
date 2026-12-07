@@ -266,11 +266,18 @@ pub async fn check_login_credentials<'a>(
             return LoginResult::Denied("Internal TOTP error");
         };
 
-        let totp =
-            TOTP::new(Algorithm::SHA512, 6, 0, 30, decoded_secret).expect("TOTP creation failed");
+        // `new` validates the secret geometry; a corrupted otpkey in the
+        // config must deny the login, not panic the request path.
+        let Ok(totp) = TOTP::new(Algorithm::SHA512, 6, 0, 30, decoded_secret) else {
+            warn!(
+                "TOTP construction failed for user {}",
+                matched_user.username
+            );
+            return LoginResult::Denied("Internal TOTP error");
+        };
         let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap()
+            .unwrap_or_default()
             .as_secs();
         let generated_code = totp.generate_from_seconds(now_secs);
 
@@ -781,12 +788,16 @@ pub async fn auth(
                 }
             };
 
-            let totp = TOTP::new(Algorithm::SHA512, 6, 0, 30, decoded_secret)
-                .expect("TOTP creation failed");
+            // Same guard as the other TOTP site: a corrupted secret
+            // denies the login instead of panicking the request.
+            let Ok(totp) = TOTP::new(Algorithm::SHA512, 6, 0, 30, decoded_secret) else {
+                warn!("TOTP construction failed for user {}", user.username);
+                return render_error_page(&req, data.clone(), "Internal TOTP error").await;
+            };
 
             let now_secs = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
-                .unwrap()
+                .unwrap_or_default()
                 .as_secs();
             let generated_code = totp.generate_from_seconds(now_secs);
 

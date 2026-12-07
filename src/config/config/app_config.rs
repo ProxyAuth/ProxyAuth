@@ -695,7 +695,7 @@ pub fn set_user_password(
 
     let updated_str = serde_json::to_string_pretty(&json)
         .map_err(|e| format!("Failed to serialize the updated configuration: {e}"))?;
-    fs::write(config_path, updated_str)
+    crate::config::config::runtime::write_config_secure(config_path, &updated_str)
         .map_err(|e| format!("Failed to write the updated configuration file: {e}"))?;
 
     Ok(true)

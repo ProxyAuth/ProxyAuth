@@ -30,6 +30,13 @@ fn toggle_error_block(html: String, error_text: &str) -> String {
         return html;
     }
 
+    // Escape at the injection point, not at the call sites: today every
+    // caller passes a hardcoded string, but a future caller passing a
+    // username, path or query value must not be able to turn this into
+    // XSS without noticing. Same rule set as the OIDC authorize page's
+    // html_escape.
+    let error_text = escape_html(error_text);
+
     let (Some(s), Some(e)) = (html.find(start_marker), html.find(end_marker)) else {
         return html;
     };
@@ -39,11 +46,19 @@ fn toggle_error_block(html: String, error_text: &str) -> String {
 
     let mut block = html[block_start..block_end].to_string();
     block = block.replace("<!--", "").replace("-->", "");
-    block = block.replace("{{ error }}", error_text);
+    block = block.replace("{{ error }}", &error_text);
 
     let mut out = html;
     out.replace_range(block_start..block_end, &block);
     out
+}
+
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 pub async fn render_error_page(
