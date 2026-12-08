@@ -1,4 +1,7 @@
+use crate::config::config::runtime::write_config_secure;
+use crate::config::internal_cache::InternalCacheConfig;
 use crate::network::ipnet::IpNet;
+use crate::network::security_headers::DiscoveryCsp;
 use crate::network::stats::RequestStats;
 use crate::revoke::db::RevokedTokenMap;
 use crate::smtp::smtp::SmtpConfig;
@@ -75,7 +78,7 @@ pub struct AppConfig {
     /// In-memory cache of static files, error pages and compressed
     /// responses. See `config::internal_cache`.
     #[serde(default)]
-    pub internal_cache: crate::config::internal_cache::InternalCacheConfig,
+    pub internal_cache: InternalCacheConfig,
 
     /// Delay (in seconds, decimals accepted: `0.5`) before the allocator
     /// returns freed memory to the system. `0`: immediately (lower RSS,
@@ -95,7 +98,7 @@ pub struct AppConfig {
     /// anti-clickjacking, nosniff, HSTS…) on all HTTPS responses of all
     /// vhosts. See `network::security_headers`.
     #[serde(default, rename = "discovery-csp", alias = "discovery_csp")]
-    pub discovery_csp: Option<crate::network::security_headers::DiscoveryCsp>,
+    pub discovery_csp: Option<DiscoveryCsp>,
 
     /// Settings for automatic Let's Encrypt certificate renewal (see
     /// `RouteRule.certbot_renew`). Global — every ACME-managed vhost
@@ -695,7 +698,7 @@ pub fn set_user_password(
 
     let updated_str = serde_json::to_string_pretty(&json)
         .map_err(|e| format!("Failed to serialize the updated configuration: {e}"))?;
-    crate::config::config::runtime::write_config_secure(config_path, &updated_str)
+    write_config_secure(config_path, &updated_str)
         .map_err(|e| format!("Failed to write the updated configuration file: {e}"))?;
 
     Ok(true)

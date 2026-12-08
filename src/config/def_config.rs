@@ -580,6 +580,7 @@ pub fn create_default_file(path: &str, content: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::create_config;
+    use crate::hyper_web::http::StatusCode;
     use std::{fs, net::SocketAddr, path::PathBuf};
     use tokio::task::JoinHandle;
 
@@ -595,10 +596,7 @@ mod tests {
         let handle = tokio::spawn(async move {
             HttpServer::new(move || {
                 App::new().default_service(web::to(move || async move {
-                    HttpResponse::build(
-                        crate::hyper_web::http::StatusCode::from_u16(status).unwrap(),
-                    )
-                    .body(body)
+                    HttpResponse::build(StatusCode::from_u16(status).unwrap()).body(body)
                 }))
             })
             .listen(listener)

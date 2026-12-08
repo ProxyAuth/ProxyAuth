@@ -1,3 +1,4 @@
+use crate::config::config::max_token_lifetime;
 use crate::hyper_web::{HttpRequest, HttpResponse, Responder, web};
 use serde::Deserialize;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -45,7 +46,7 @@ pub async fn revoke_route(
         .unwrap_or(0);
     // Refresh tokens can outlive access tokens: keep the record for the
     // longest either can live.
-    let lifetime = crate::config::config::max_token_lifetime(&data.config, &data.routes.routes);
+    let lifetime = max_token_lifetime(&data.config, &data.routes.routes);
     let keep_until = revocation_record_until(now, lifetime);
 
     match revoke_token(token_id, Some(keep_until), &data.revoked_tokens).await {

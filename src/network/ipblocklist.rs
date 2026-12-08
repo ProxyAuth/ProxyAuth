@@ -30,6 +30,7 @@
 //! blocklist, and `cat`-ing that directory is enough to see exactly
 //! what each source currently contributes.
 
+use crate::config::config::RouteRule;
 use crate::config::config::{AppConfig, IpBlocklistSource};
 use crate::network::ipnet::IpNet;
 use flate2::read::GzDecoder;
@@ -269,7 +270,7 @@ pub async fn refresh_all(config: &AppConfig) -> Vec<IpNet> {
 /// on every earlier route's fetch to finish first, for no reason: each
 /// route's sources are entirely independent of every other's.
 pub async fn refresh_redirect_protect_urls(
-    routes: &[crate::config::config::RouteRule],
+    routes: &[RouteRule],
     target: &dashmap::DashMap<String, (Vec<IpNet>, Vec<IpNet>)>,
 ) {
     let fetches = routes.iter().filter_map(|route| {

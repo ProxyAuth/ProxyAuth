@@ -7,6 +7,7 @@ use super::detector::ClientInfo;
 use super::pages::SCRIPT_HTML;
 use super::rule::{Registry, Rule, ct_eq, now_ms, query_param, registry, safe_redirect};
 use super::*;
+use crate::network::proxy::html_escape;
 
 pub struct AntiBot {
     pub state: web::Data<AppState>,
@@ -485,7 +486,7 @@ fn verify_pass(
                     t.failed_title,
                     t.failed_title,
                     t.failed_body,
-                    crate::network::proxy::html_escape(&redirect),
+                    html_escape(&redirect),
                     t.retry
                 ))
         }

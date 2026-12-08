@@ -1,6 +1,9 @@
 //! Building the limiter table (resolved once at startup)
 //! and the counting keys (IP, user, cookie).
 
+use crate::hyper_web::http::header::ContentType;
+use crate::network::ipnet::IpNet;
+use crate::network::ratelimit::config::AdaptiveConfig;
 use std::{
     collections::HashMap,
     sync::{Arc, Weak},
@@ -30,7 +33,7 @@ pub struct Entry {
     pub key: RateLimitKey,
     pub costs: CostRules,
     /// `adaptive` mode.
-    pub adaptive: Option<crate::network::ratelimit::config::AdaptiveConfig>,
+    pub adaptive: Option<AdaptiveConfig>,
     /// Cookie name, for `key: cookie`.
     pub cookie: Option<Arc<str>>,
     /// Per-IP ceiling (`ip_ceiling`), checked before the key.
@@ -324,11 +327,12 @@ impl RateLimiters {
                     );
                     let limiter = Arc::new(Limiter::new(quota));
                     all.push(limiter.clone());
-                    let nets = |list: &[String],
-                                field: &str|
-                     -> Result<Vec<crate::network::ipnet::IpNet>, String> {
+                    let nets = |list: &[String], field: &str| -> Result<Vec<IpNet>, String> {
                         list.iter()
-                            .map(|e| super::cap::parse_net(e).map_err(|err| format!("{place}.{field}: {err}")))
+                            .map(|e| {
+                                super::cap::parse_net(e)
+                                    .map_err(|err| format!("{place}.{field}: {err}"))
+                            })
                             .collect()
                     };
                     let exclude = bw
@@ -581,7 +585,7 @@ fn compose_key(kind: RateLimitKey, user: Option<&str>, ip: &str) -> String {
 pub fn too_many_requests(retry_after: Duration, quota: Quota) -> HttpResponse {
     let secs = retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0);
     HttpResponse::TooManyRequests()
-        .content_type(crate::hyper_web::http::header::ContentType::json())
+        .content_type(ContentType::json())
         .insert_header((header::RETRY_AFTER, secs))
         .insert_header(("x-ratelimit-limit", quota.burst))
         .insert_header(("x-ratelimit-remaining", 0u32))

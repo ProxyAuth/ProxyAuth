@@ -5,6 +5,7 @@ use crate::config::config::{
 };
 use crate::encoders::base32::decode_base32_opt;
 use crate::encoders::hex::encode_hex;
+use crate::hyper_web::cookie::time::Duration as CookieDuration;
 use crate::hyper_web::cookie::{Cookie, SameSite};
 use crate::hyper_web::{
     Error as WebError, FromRequest, HttpRequest, HttpResponse, Responder,
@@ -355,9 +356,7 @@ pub fn establish_session(
 
     let session_max_age = max_age_session_cookie.min(config.token_expiry_seconds);
     let seconds = (expiry - Timestamp::now()).as_secs_f64().max(0.0) as u64;
-    let max_age = crate::hyper_web::cookie::time::Duration::seconds(
-        seconds.min(session_max_age as u64) as i64,
-    );
+    let max_age = CookieDuration::seconds(seconds.min(session_max_age as u64) as i64);
 
     let cookie = Cookie::build(("session_token", token_encrypt.clone()))
         .path("/")
@@ -1004,7 +1003,7 @@ pub async fn auth(
             "expires_at": expires_at_str,
         }))
     } else {
-        let ip = crate::network::proxy::client_ip(&req, &data.config)
+        let ip = client_ip(&req, &data.config)
             .map(|i| i.to_string())
             .unwrap_or_else(|| "-".to_string());
 

@@ -23,6 +23,7 @@
 use crate::AppState;
 use crate::config::config::RouteRule;
 use crate::hyper_web::dev::{Middleware, Next, ServiceFuture, ServiceRequest};
+use crate::hyper_web::http::StatusCode;
 use crate::hyper_web::http::Version;
 use crate::hyper_web::server::ConnProtocol;
 use crate::hyper_web::{HttpResponse, web};
@@ -202,7 +203,7 @@ impl Middleware for VhostListenGuard {
             && lp != expected
             && !is_acme_challenge(req.path())
         {
-            let res = HttpResponse::build(crate::hyper_web::http::StatusCode::MISDIRECTED_REQUEST)
+            let res = HttpResponse::build(StatusCode::MISDIRECTED_REQUEST)
                 .body("421 Misdirected Request");
             return Box::pin(async move { Ok(req.into_response(res)) });
         }
@@ -210,15 +211,12 @@ impl Middleware for VhostListenGuard {
         let proto = route.map(route_protocol).unwrap_or_default();
         if !proto.accepts(req.version()) {
             let res =
-                HttpResponse::build(crate::hyper_web::http::StatusCode::HTTP_VERSION_NOT_SUPPORTED)
-                    .body(match proto {
-                        HttpProtocol::H2 => {
-                            "505 HTTP Version Not Supported: this host is served over HTTP/2 only"
-                        }
-                        _ => {
-                            "505 HTTP Version Not Supported: this host is served over HTTP/1.1 only"
-                        }
-                    });
+                HttpResponse::build(StatusCode::HTTP_VERSION_NOT_SUPPORTED).body(match proto {
+                    HttpProtocol::H2 => {
+                        "505 HTTP Version Not Supported: this host is served over HTTP/2 only"
+                    }
+                    _ => "505 HTTP Version Not Supported: this host is served over HTTP/1.1 only",
+                });
             return Box::pin(async move { Ok(req.into_response(res)) });
         }
 

@@ -1,6 +1,10 @@
 use crate::AppConfig;
 use crate::config::config::RouteRule;
+use crate::hyper_web::dev::Server;
+use crate::hyper_web::server::TlsSelector;
 use crate::hyper_web::{App, HttpServer};
+use crate::network::proxy::is_wildcard_vhost;
+use crate::network::vhost_listen::ListenPlan;
 use arc_swap::ArcSwap;
 use notify::{Config as NotifyConfig, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use once_cell::sync::Lazy;
@@ -153,9 +157,7 @@ impl ResolvesServerCert for MultiHotResolver {
             // ever walks the wildcard entries, of which a deployment
             // has a handful, and only on the exact-miss path.
             for (pattern, r) in &self.by_host {
-                if crate::network::proxy::is_wildcard_vhost(pattern)
-                    && wildcard_covers(pattern, &sni)
-                {
+                if is_wildcard_vhost(pattern) && wildcard_covers(pattern, &sni) {
                     return Some(r.get());
                 }
             }
@@ -416,10 +418,10 @@ pub fn check_port(addr: &str) -> bool {
 pub fn bind_server<F>(
     app_factory: F,
     listeners: Vec<(TcpListener, u16)>,
-    plan: &crate::network::vhost_listen::ListenPlan,
+    plan: &ListenPlan,
     config: &AppConfig,
     routes: &[RouteRule],
-) -> std::io::Result<crate::hyper_web::dev::Server>
+) -> std::io::Result<Server>
 where
     F: Fn() -> App + Clone + Send + 'static,
 {
@@ -487,7 +489,7 @@ where
             by_proto.insert(proto, Arc::new(cfg));
         }
         let routes_owned: Arc<Vec<RouteRule>> = Arc::new(routes.to_vec());
-        let selector: crate::hyper_web::server::TlsSelector = Arc::new(move |sni| {
+        let selector: TlsSelector = Arc::new(move |sni| {
             let proto = protocol_for_sni(&routes_owned, sni);
             by_proto[&proto].clone()
         });

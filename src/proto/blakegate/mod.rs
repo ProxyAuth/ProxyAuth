@@ -63,6 +63,8 @@
 //!    arbitrary data, but a compromised or misbehaving endpoint could
 //!    still trigger backups more often than intended.
 
+use crate::config::config::User;
+use crate::databases::db::{upsert_user, with_connection};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -493,7 +495,7 @@ async fn apply_users_sync(parsed: Option<&Value>, config: &Arc<AppConfig>) {
         return;
     };
 
-    let users: Vec<crate::config::config::User> = match parsed.get("users").cloned() {
+    let users: Vec<User> = match parsed.get("users").cloned() {
         Some(v) => match serde_json::from_value(v) {
             Ok(users) => users,
             Err(e) => {
@@ -526,11 +528,7 @@ async fn apply_users_sync(parsed: Option<&Value>, config: &Arc<AppConfig>) {
 /// a request sent as a matter of course, before Blakegate necessarily
 /// knows this instance has no database configured, shouldn't tear
 /// down the websocket connection over it.
-async fn write_users_to_database(
-    config: &Arc<AppConfig>,
-    users: Vec<crate::config::config::User>,
-    context: &str,
-) {
+async fn write_users_to_database(config: &Arc<AppConfig>, users: Vec<User>, context: &str) {
     let Some(db_cfg) = config.databases.clone() else {
         eprintln!(
             "[blakegate] {context}: no `databases` is configured on this instance — nothing to back up to."
@@ -545,9 +543,9 @@ async fn write_users_to_database(
     // same reasoning as every other database call in this crate (see
     // e.g. main.rs's periodic refresh/purge tasks).
     let result = tokio::task::spawn_blocking(move || {
-        crate::databases::db::with_connection(&db_cfg, |conn| {
+        with_connection(&db_cfg, |conn| {
             for user in &users {
-                crate::databases::db::upsert_user(conn, user)?;
+                upsert_user(conn, user)?;
             }
             Ok(())
         })

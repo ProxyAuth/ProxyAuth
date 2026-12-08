@@ -18,6 +18,7 @@
 //! as `end_session_endpoint` in the discovery document.
 
 use crate::config::config::AppState;
+use crate::encoders::urlencoding::encode_url;
 use crate::hyper_web::{HttpRequest, HttpResponse, http::header, web};
 use crate::network::proxy::{find_vhost_route, request_host};
 use serde::Deserialize;
@@ -127,7 +128,7 @@ pub async fn end_session_handler(req: HttpRequest, data: web::Data<AppState>) ->
     if let Some(s) = params.state.as_deref() {
         location.push_str(if location.contains('?') { "&" } else { "?" });
         location.push_str("state=");
-        location.push_str(&crate::encoders::urlencoding::encode_url(s));
+        location.push_str(&encode_url(s));
     }
 
     HttpResponse::Found()

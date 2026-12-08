@@ -1,6 +1,8 @@
 use super::client::guess_content_type;
 use super::routes::{ALWAYS_TRUSTED, joined_cookie_header, to_actix_status};
+use crate::config::compression::CompressionConfig;
 use crate::config::config::CheckReturnType;
+use crate::config::config::RedirectProtectConfig;
 use crate::config::config::RouteRule;
 use crate::hyper_web::{HttpRequest, HttpResponse, HttpResponseBuilder, web};
 use crate::network::ipnet::IpNet;
@@ -168,7 +170,7 @@ pub fn resolve_client_ip(
 /// Whether to ask the backend for an uncompressed body (`identity`), so
 /// ProxyAuth applies its own `compression` settings.
 pub fn strips_upstream_accept_encoding(rule: &RouteRule, config: &AppConfig) -> bool {
-    crate::config::compression::CompressionConfig::route_strips_upstream_accept_encoding(
+    CompressionConfig::route_strips_upstream_accept_encoding(
         rule.compression.as_ref(),
         &config.compression,
     )
@@ -401,7 +403,7 @@ pub async fn proxy_to_redirect_protect_target(
 /// at both `redirect_protect` call sites (the IP check and the
 /// `paths` session check).
 pub async fn resolve_redirect_protect_response(
-    rp: &crate::config::config::RedirectProtectConfig,
+    rp: &RedirectProtectConfig,
     req: &HttpRequest,
     body: &web::Bytes,
     data: &web::Data<AppState>,

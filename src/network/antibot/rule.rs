@@ -4,11 +4,13 @@ use super::config::{
 };
 use super::detector::{Detector, csv_writer};
 use super::*;
+use crate::encoders::hex::{decode_hex, encode_hex};
+use crate::network::ipnet::IpNet;
 
 pub struct Rule {
     pub cfg: AntiBotConfig,
     pub exclude: Vec<regex::Regex>,
-    pub nofiltered: Vec<crate::network::ipnet::IpNet>,
+    pub nofiltered: Vec<IpNet>,
     pub traffic: Arc<Traffic>,
     pub page: Arc<Page>,
     /// End of the threshold-triggered activation (Unix seconds).
@@ -448,8 +450,8 @@ pub fn init(routes: &[RouteRule], secret: &str) -> Result<Vec<String>, String> {
             .iter()
             .map(|e| {
                 let e = e.trim();
-                e.parse::<crate::network::ipnet::IpNet>()
-                    .or_else(|_| e.parse::<IpAddr>().map(crate::network::ipnet::IpNet::from))
+                e.parse::<IpNet>()
+                    .or_else(|_| e.parse::<IpAddr>().map(IpNet::from))
                     .map_err(|_| {
                         format!(
                             "{place}.ip_nofiltered: {e:?} is not an IP address or a CIDR network"
@@ -746,7 +748,7 @@ pub fn meets_difficulty(hash: &[u8], difficulty: u8) -> bool {
 /// shader computes `(byte × 7 + offset) mod 256` for four byte triplets
 /// of the challenge (see the page's fragment shader).
 pub fn expected_webgl(challenge: &str) -> Option<String> {
-    let bytes = crate::encoders::hex::decode_hex(challenge.get(..24)?);
+    let bytes = decode_hex(challenge.get(..24)?);
     let mut out = Vec::with_capacity(12);
     for k in 0..4u32 {
         let offs = [k * 31, k * 17 + 3, k * 13 + 11];
@@ -754,7 +756,7 @@ pub fn expected_webgl(challenge: &str) -> Option<String> {
             out.push(((u32::from(bytes[(k * 3) as usize + c]) * 7 + offs[c]) % 256) as u8);
         }
     }
-    Some(crate::encoders::hex::encode_hex(&out))
+    Some(encode_hex(&out))
 }
 
 pub fn software_renderer(r: &str) -> bool {

@@ -1,3 +1,5 @@
+use crate::CounterToken;
+use crate::network::antibot::{bans, unban};
 use serde::Serialize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -179,7 +181,7 @@ pub const STATS_SOCKET_PATH: &str = "/opt/proxyauth/run/stats.sock";
 /// this socket only ever serves the one thing.
 pub async fn spawn_stats_socket(
     stats: std::sync::Arc<RequestStats>,
-    counter: std::sync::Arc<crate::CounterToken>,
+    counter: std::sync::Arc<CounterToken>,
     socket_path: &std::path::Path,
     run_user: &str,
     run_group: Option<&str>,
@@ -237,14 +239,14 @@ pub async fn spawn_stats_socket(
             let reply = if let Some(ip) = line.strip_prefix("ANTIBOT UNBAN ") {
                 match ip.trim().parse::<std::net::IpAddr>() {
                     Ok(ip) => {
-                        serde_json::json!({ "ok": true, "ip": ip.to_string(), "vhosts": crate::network::antibot::unban(ip) })
+                        serde_json::json!({ "ok": true, "ip": ip.to_string(), "vhosts": unban(ip) })
                     }
                     Err(_) => {
                         serde_json::json!({ "ok": false, "error": format!("{:?} is not an IP address", ip.trim()) })
                     }
                 }
             } else if line == "ANTIBOT LIST" {
-                serde_json::json!({ "ok": true, "bans": crate::network::antibot::bans() })
+                serde_json::json!({ "ok": true, "bans": bans() })
             } else if !line.is_empty() {
                 serde_json::json!({ "ok": false, "error": "unknown command" })
             } else {

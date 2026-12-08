@@ -20,6 +20,7 @@
 //! accidentally reintroduce that same class of bug by reaching for a
 //! two-step version that doesn't exist here.
 
+use crate::encoders::hex::encode_hex;
 use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -208,7 +209,7 @@ pub fn create_code(entry: AuthCodeEntry) -> Result<String, String> {
     // uses for ProxyAuth's own longer-lived tokens.
     let mut raw = [0u8; 32];
     getrandom::fill(&mut raw).expect("OS CSPRNG unavailable");
-    let code = crate::encoders::hex::encode_hex(&raw);
+    let code = encode_hex(&raw);
 
     let serialized = serde_json::to_vec(&entry)
         .map_err(|e| format!("Failed to serialize authcode entry: {e}"))?;

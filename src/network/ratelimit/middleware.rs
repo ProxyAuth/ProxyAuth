@@ -1,6 +1,7 @@
 //! hyper rate-limiting middleware (`VhostRateLimit`) and the 503
 //! response of the global ceiling (`bandwidth_max`).
 
+use crate::hyper_web::http::StatusCode;
 use std::sync::Arc;
 
 use crate::AppState;
@@ -151,10 +152,7 @@ impl Middleware for VhostRateLimit {
                     "Rate limit exceeded (429)"
                 );
                 let res = too_many_requests(retry_after, quota);
-                debug_assert_eq!(
-                    res.status(),
-                    crate::hyper_web::http::StatusCode::TOO_MANY_REQUESTS
-                );
+                debug_assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
                 Box::pin(async move { Ok(req.into_response(res)) })
             }
         }

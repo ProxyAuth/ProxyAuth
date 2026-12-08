@@ -1,9 +1,38 @@
-use super::*;
-
+use crate::AppState;
+use crate::config::config::{BackendConfig, BackendInput};
+use crate::hyper_web::error;
 use crate::hyper_web::http::Method;
+use crate::hyper_web::http::StatusCode;
+use crate::hyper_web::http::header;
+use crate::hyper_web::{Error, HttpRequest, HttpResponse, HttpResponseBuilder, web};
+use crate::network::accesslog::LogContext;
 use crate::network::backend_cache::{Step as CacheStep, begin as backend_cache_begin};
+use crate::network::loadbalancing::forward_failover;
+use crate::network::proxy::client::validate_and_refresh;
+use crate::network::proxy::headers::{
+    ResponseBody, UpstreamFailure, body_to_stream, client_ip, incoming_to_boxbody, inject_header,
+    is_hop_by_hop_header, is_secure_request, strips_upstream_accept_encoding, upstream_failure,
+    widen_boxbody,
+};
 use crate::network::proxy::request_cookie;
+use crate::network::proxy::routes::{
+    apply_custom_headers_builder, apply_hidden_blocks, build_allow_header, build_regex_target,
+    extract_username_for_tags, is_login_page, is_method_allowed, login_page_redirect,
+    login_page_redirect_target, redirect_target_is_meaningful, request_host,
+    resolve_tag_csrf_token, substitute_proxyauth_tags, target_authority_tampered, to_actix_status,
+};
+use crate::network::shared_client::{ClientOptions, get_or_build_client};
 use crate::network::websocket::{normalize_target_url, tunnel as ws_tunnel, websocket_request};
+use crate::token::csrf::{fix_mime_actix, inject_csrf_token, validate_csrf_token};
+use crate::token::security::apply_filters_regex_allow_only;
+use http_body_util::{BodyExt, Empty, Full};
+use hyper::body::Bytes;
+use hyper::header::USER_AGENT;
+use hyper::{Request, Uri};
+use std::net::IpAddr;
+use std::str::FromStr;
+use tokio::time::timeout;
+use tracing::warn;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Proxy direct (no upstream proxy)

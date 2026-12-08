@@ -49,7 +49,7 @@ use crate::build::build_info::update_build_info;
 use crate::cli::prompt::prompt;
 use crate::config::config::{UrlIpLists, max_token_lifetime};
 use crate::databases::db::{purge_deleted_users_in_config, purge_deletion_log_in_config};
-use crate::hyper_web::{App, HttpRequest, HttpResponse, http::Method, web};
+use crate::hyper_web::{App, HttpRequest, HttpResponse, HttpServer, http::Method, web};
 use crate::keystore::import::decrypt_keystore;
 use crate::network::accesslog::{self, AccessLogger};
 use crate::network::compression::Compress;
@@ -327,18 +327,17 @@ async fn spawn_acme_http01_listener(
 
         info!("ACME: HTTP-01 challenge listener bound on {addr}");
 
-        let server = match crate::hyper_web::HttpServer::new(|| {
-            App::new().default_service(web::to(acme_http01_responder))
-        })
-        .shutdown_timeout(config.shutdown_timeout_duration())
-        .listen(listener)
-        {
-            Ok(s) => s.run(),
-            Err(e) => {
-                error!("ACME: failed to start the HTTP-01 challenge listener on {addr}: {e}");
-                continue;
-            }
-        };
+        let server =
+            match HttpServer::new(|| App::new().default_service(web::to(acme_http01_responder)))
+                .shutdown_timeout(config.shutdown_timeout_duration())
+                .listen(listener)
+            {
+                Ok(s) => s.run(),
+                Err(e) => {
+                    error!("ACME: failed to start the HTTP-01 challenge listener on {addr}: {e}");
+                    continue;
+                }
+            };
 
         server_futures.push(tokio::spawn(async move {
             let result = server.await;

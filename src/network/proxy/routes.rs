@@ -13,6 +13,7 @@ use crate::network::websocket::normalize_target_url;
 use crate::token::csrf::make_csrf_token;
 use crate::token::security::validate_token;
 use crate::{AppConfig, AppState};
+use crate::{ID, VERSION};
 
 use crate::network::ipnet::IpNet;
 use hyper::Uri;
@@ -769,11 +770,11 @@ pub fn substitute_proxyauth_tags(
             .replace("{{csrf_token}}", t);
     }
     out = out
-        .replace("{{ proxyauth_version }}", crate::VERSION)
-        .replace("{{proxyauth_version}}", crate::VERSION);
+        .replace("{{ proxyauth_version }}", VERSION)
+        .replace("{{proxyauth_version}}", VERSION);
     out = out
-        .replace("{{ proxyauth_id }}", crate::ID)
-        .replace("{{proxyauth_id}}", crate::ID);
+        .replace("{{ proxyauth_id }}", ID)
+        .replace("{{proxyauth_id}}", ID);
     out
 }
 

@@ -1,3 +1,4 @@
+use crate::crypto::hkdf::hkdf_sha256;
 use crate::encoders::compat::general_purpose;
 
 use chacha20poly1305::{
@@ -29,12 +30,7 @@ pub fn encrypt_base64(message: &str, password: &str) -> String {
     getrandom::fill(&mut salt).expect("OS CSPRNG unavailable");
 
     let key_bytes: [u8; KEY_LEN] = {
-        let okm = crate::crypto::hkdf::hkdf_sha256(
-            Some(&salt),
-            password.as_bytes(),
-            HKDF_INFO_PW,
-            KEY_LEN,
-        );
+        let okm = hkdf_sha256(Some(&salt), password.as_bytes(), HKDF_INFO_PW, KEY_LEN);
         let mut arr = [0u8; KEY_LEN];
         arr.copy_from_slice(&okm);
         arr
@@ -71,12 +67,7 @@ pub fn decrypt_base64(encoded: &str, password: &str) -> String {
     let ct = &data[41..];
 
     let key_bytes: [u8; KEY_LEN] = {
-        let okm = crate::crypto::hkdf::hkdf_sha256(
-            Some(salt),
-            password.as_bytes(),
-            HKDF_INFO_PW,
-            KEY_LEN,
-        );
+        let okm = hkdf_sha256(Some(salt), password.as_bytes(), HKDF_INFO_PW, KEY_LEN);
         let mut arr = [0u8; KEY_LEN];
         arr.copy_from_slice(&okm);
         arr
