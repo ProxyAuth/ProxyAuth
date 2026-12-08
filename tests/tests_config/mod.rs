@@ -1,5 +1,9 @@
+mod acme;
 mod app_config;
+mod compression;
 mod database_config;
+mod internal_cache;
+mod logging;
 mod redirect_login_url;
 mod route_rule;
 mod unknown_keys;

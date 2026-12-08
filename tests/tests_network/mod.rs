@@ -2,11 +2,15 @@ mod antibot;
 mod canonical_url;
 #[path = "../common/mod.rs"]
 mod common;
+mod fdlimit;
+mod ipnet;
 mod loadbalancing;
 mod login_redirect;
 mod proxy;
 mod ratelimit;
 mod ratelimit_vhost;
+mod security_headers;
+mod vhost_listen;
 
 /// Initialises le vault du processus une seule fois pour tous les tests.
 #[ctor::ctor]

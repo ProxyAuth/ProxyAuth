@@ -1,6 +1,5 @@
 //! Compatibility layer with the base64 crate API to ease migration
 
-
 /// Module mimicking `base64::engine::general_purpose` with public functions
 pub mod general_purpose {
     use crate::encoders::base64;
