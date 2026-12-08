@@ -26,6 +26,7 @@
 //! file, `| cat`, etc.) or `NO_COLOR` is set, per
 //! <https://no-color.org/>.
 
+use crate::config::config::check_deprecated_secure_key;
 use crate::config::config::{AppConfig, RouteAccessDecision, RouteConfig, RouteRule};
 use std::io::IsTerminal;
 
@@ -74,7 +75,7 @@ fn palette() -> &'static Palette {
 pub fn load_routes_for_cli() -> Result<RouteConfig, String> {
     let routes_str = std::fs::read_to_string("/etc/proxyauth/config/routes.yml")
         .map_err(|e| format!("Failed to read routes.yml: {e}"))?;
-    crate::config::config::check_deprecated_secure_key(&routes_str)?;
+    check_deprecated_secure_key(&routes_str)?;
     let parsed: RouteConfig = serde_yaml::from_str(&routes_str)
         .map_err(|e| format!("Failed to parse routes.yml: {e}"))?;
     Ok(parsed.expand_vhost_groups())

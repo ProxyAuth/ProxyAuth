@@ -23,6 +23,7 @@
 use crate::AppState;
 use crate::config::config::RouteRule;
 use crate::hyper_web::dev::{Middleware, Next, ServiceFuture, ServiceRequest};
+use crate::hyper_web::http::StatusCode;
 use crate::hyper_web::http::Version;
 use crate::hyper_web::server::ConnProtocol;
 use crate::hyper_web::{HttpResponse, web};
@@ -202,7 +203,7 @@ impl Middleware for VhostListenGuard {
             && lp != expected
             && !is_acme_challenge(req.path())
         {
-            let res = HttpResponse::build(crate::hyper_web::http::StatusCode::MISDIRECTED_REQUEST)
+            let res = HttpResponse::build(StatusCode::MISDIRECTED_REQUEST)
                 .body("421 Misdirected Request");
             return Box::pin(async move { Ok(req.into_response(res)) });
         }
@@ -210,15 +211,12 @@ impl Middleware for VhostListenGuard {
         let proto = route.map(route_protocol).unwrap_or_default();
         if !proto.accepts(req.version()) {
             let res =
-                HttpResponse::build(crate::hyper_web::http::StatusCode::HTTP_VERSION_NOT_SUPPORTED)
-                    .body(match proto {
-                        HttpProtocol::H2 => {
-                            "505 HTTP Version Not Supported: this host is served over HTTP/2 only"
-                        }
-                        _ => {
-                            "505 HTTP Version Not Supported: this host is served over HTTP/1.1 only"
-                        }
-                    });
+                HttpResponse::build(StatusCode::HTTP_VERSION_NOT_SUPPORTED).body(match proto {
+                    HttpProtocol::H2 => {
+                        "505 HTTP Version Not Supported: this host is served over HTTP/2 only"
+                    }
+                    _ => "505 HTTP Version Not Supported: this host is served over HTTP/1.1 only",
+                });
             return Box::pin(async move { Ok(req.into_response(res)) });
         }
 
@@ -228,64 +226,4 @@ impl Middleware for VhostListenGuard {
 
 fn is_acme_challenge(path: &str) -> bool {
     path.starts_with("/.well-known/acme-challenge/")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rule(vhost: &[&str], port: Option<u16>, proto: Option<HttpProtocol>) -> RouteRule {
-        let mut r: RouteRule = serde_json::from_str(r#"{"prefix": "/"}"#).unwrap();
-        r.vhost = vhost.iter().map(|s| s.to_string()).collect();
-        r.port = port;
-        r.protocol = proto;
-        r
-    }
-
-    #[test]
-    fn plan_collects_ports_and_protocols() {
-        let routes = vec![
-            rule(&["a.example.com"], None, None),
-            rule(&["b.example.com"], Some(8443), Some(HttpProtocol::H2)),
-            rule(&["c.example.com"], Some(9000), Some(HttpProtocol::H1)),
-            rule(&["d.example.com"], Some(9000), Some(HttpProtocol::H2)),
-        ];
-        let plan = ListenPlan::build(&routes, 443);
-        assert_eq!(plan.ports, vec![443, 8443, 9000]);
-        assert_eq!(plan.conn_protocol[&443], ConnProtocol::Auto);
-        assert_eq!(plan.conn_protocol[&8443], ConnProtocol::Http2);
-        assert_eq!(plan.conn_protocol[&9000], ConnProtocol::Auto);
-    }
-
-    #[test]
-    fn sni_resolution_prefers_exact_then_wildcard() {
-        let routes = vec![
-            rule(&["*.example.com"], None, Some(HttpProtocol::H1)),
-            rule(&["api.example.com"], None, Some(HttpProtocol::H2)),
-        ];
-        assert_eq!(
-            protocol_for_sni(&routes, Some("api.example.com")),
-            HttpProtocol::H2
-        );
-        assert_eq!(
-            protocol_for_sni(&routes, Some("www.example.com")),
-            HttpProtocol::H1
-        );
-        assert_eq!(
-            protocol_for_sni(&routes, Some("other.org")),
-            HttpProtocol::Auto
-        );
-        assert_eq!(protocol_for_sni(&routes, None), HttpProtocol::Auto);
-    }
-
-    #[test]
-    fn protocol_parsing() {
-        let p: HttpProtocol = serde_yaml::from_str("h2").unwrap();
-        assert_eq!(p, HttpProtocol::H2);
-        let p: HttpProtocol = serde_yaml::from_str("http1").unwrap();
-        assert_eq!(p, HttpProtocol::H1);
-        assert!(HttpProtocol::H1.accepts(Version::HTTP_11));
-        assert!(!HttpProtocol::H1.accepts(Version::HTTP_2));
-        assert!(!HttpProtocol::H2.accepts(Version::HTTP_11));
-    }
 }

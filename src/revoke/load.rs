@@ -1,4 +1,5 @@
 use crate::revoke::db::{LMDB_ENV, REDIS, RevokedTokenMap};
+use crate::revoke::db::{lmdb_put, redis_publish};
 use anyhow::Result;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -19,8 +20,8 @@ pub fn is_token_revoked(token_id: &str, revoked_tokens: &RevokedTokenMap) -> boo
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     is_rotated_out(token_id, revoked_tokens, now)
 }
 
@@ -222,12 +223,12 @@ pub async fn revoke_token(
     let mut persisted = false;
 
     if LMDB_ENV.get().is_some() {
-        crate::revoke::db::lmdb_put(token_id, value)?;
+        lmdb_put(token_id, value)?;
         persisted = true;
     }
 
     if let Some(client) = REDIS.get() {
-        crate::revoke::db::redis_publish(client, token_id, value)?;
+        redis_publish(client, token_id, value)?;
         persisted = true;
     }
 

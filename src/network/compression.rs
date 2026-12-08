@@ -65,10 +65,12 @@
 //! worker and starve every other connection on it.
 
 use crate::AppState;
-use crate::config::config::CompressionConfig;
+use crate::config::config::{CompressionConfig, RouteRule};
+use crate::config::internal_cache::{DEFAULT_COMPRESSED_MAX_MEMORY, InternalCacheConfig};
 use crate::hyper_web::body::{BodySize, to_bytes};
 use crate::hyper_web::dev::{Middleware, Next, ServiceFuture, ServiceRequest, ServiceResponse};
-use crate::hyper_web::http::header;
+use crate::hyper_web::error::ErrorInternalServerError;
+use crate::hyper_web::http::{Method, header};
 use crate::hyper_web::web;
 use brotli::CompressorWriter;
 use bytes::Bytes;
@@ -318,7 +320,7 @@ impl Middleware for Compress {
         // A HEAD response has no body to compress, and rewriting its
         // Content-Length would misreport the size of the GET the client
         // is probing for.
-        let is_head = req.method() == crate::hyper_web::http::Method::HEAD;
+        let is_head = req.method() == Method::HEAD;
 
         let fut = next.call(req);
 
@@ -420,9 +422,7 @@ impl Middleware for Compress {
                 // send either way. Surface it as a 500 rather than a
                 // silently truncated 200.
                 Err(_) => {
-                    return Err(crate::hyper_web::error::ErrorInternalServerError(
-                        "500 Internal Server Error",
-                    ));
+                    return Err(ErrorInternalServerError("500 Internal Server Error"));
                 }
             };
 
@@ -515,7 +515,7 @@ impl quick_cache::Weighter<CompressedKey, Option<Bytes>> for CompressedWeighter 
 
 impl CompressedCache {
     /// Memory for compressed bodies when `init` was not called.
-    pub const BUDGET: u64 = crate::config::internal_cache::DEFAULT_COMPRESSED_MAX_MEMORY;
+    pub const BUDGET: u64 = DEFAULT_COMPRESSED_MAX_MEMORY;
     /// Largest uncompressed body worth keeping.
     pub const MAX_INPUT: usize = 4 * 1024 * 1024;
 
@@ -600,18 +600,12 @@ static CACHES: std::sync::OnceLock<CompressedCaches> = std::sync::OnceLock::new(
 ///
 /// Memory: each vhost cache has its own budget, on top of the global
 /// one.
-pub fn init_compressed_caches(
-    global: &crate::config::internal_cache::InternalCacheConfig,
-    routes: &[crate::config::config::RouteRule],
-) {
+pub fn init_compressed_caches(global: &InternalCacheConfig, routes: &[RouteRule]) {
     let _ = CACHES.set(CompressedCaches::build(global, routes));
 }
 
 impl CompressedCaches {
-    fn build(
-        global: &crate::config::internal_cache::InternalCacheConfig,
-        routes: &[crate::config::config::RouteRule],
-    ) -> Self {
+    fn build(global: &InternalCacheConfig, routes: &[RouteRule]) -> Self {
         use std::collections::HashMap;
         let global_budget = global.compressed_max_memory();
         // internal_cache is disabled by default: `enabled: true`

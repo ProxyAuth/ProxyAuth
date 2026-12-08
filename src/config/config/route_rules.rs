@@ -1,4 +1,13 @@
+use crate::config::internal_cache::InternalCacheConfig;
+use crate::network::antibot::AntiBotConfig;
+use crate::network::backend_cache::BackendCacheConfig;
 use crate::network::ipnet::IpNet;
+use crate::network::ratelimit::{BandwidthMax, RateLimitConfig};
+use crate::network::security_headers::DiscoveryCsp;
+use crate::network::vhost_listen::HttpProtocol;
+use crate::proto::oidc_provider::config::OidcProviderConfig;
+use crate::smtp::smtp::SmtpConfig;
+use crate::token::registry::RegistryConfig;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -675,7 +684,7 @@ pub struct RouteRule {
     /// CLI needs the vhost named explicitly rather than resolving it
     /// automatically the way a live HTTP request can.
     #[serde(default)]
-    pub smtp: Option<crate::smtp::smtp::SmtpConfig>,
+    pub smtp: Option<SmtpConfig>,
 
     /// Turns this vhost into a genuine OIDC provider for the backend
     /// sitting behind it — the backend (Grafana, Nextcloud, or
@@ -708,7 +717,7 @@ pub struct RouteRule {
     /// No global fallback, no per-route override — this is a
     /// vhost-wide identity decision, set once on the `vhosts:` group.
     #[serde(default)]
-    pub oidc: Option<crate::proto::oidc_provider::config::OidcProviderConfig>,
+    pub oidc: Option<OidcProviderConfig>,
 
     /// Enables `{{ username }}`/`{{ csrf_token }}` tag substitution in
     /// this route's static files (and the shared error/logout page —
@@ -849,7 +858,7 @@ pub struct RouteRule {
     /// set on the `vhosts:` group (propagated to every route under it,
     /// like `allow_groups`); a route's own block wins over the group's.
     #[serde(default)]
-    pub registry: Option<crate::token::registry::RegistryConfig>,
+    pub registry: Option<RegistryConfig>,
 
     /// Access logging for this route. `None` means "inherit from the
     /// `vhosts:` group this route belongs to (if any), otherwise the
@@ -927,28 +936,28 @@ pub struct RouteRule {
     /// `discovery-csp` for this vhost: `auto` or `off`, takes priority
     /// over config.json. Inherited from the `vhosts:` group.
     #[serde(default, rename = "discovery-csp", alias = "discovery_csp")]
-    pub discovery_csp: Option<crate::network::security_headers::DiscoveryCsp>,
+    pub discovery_csp: Option<DiscoveryCsp>,
 
     /// `internal_cache` settings specific to this route (inherited from
     /// the `vhosts:` group, then config.json, field by field).
     #[serde(default)]
-    pub internal_cache: Option<crate::config::internal_cache::InternalCacheConfig>,
+    pub internal_cache: Option<InternalCacheConfig>,
 
     /// Backend response cache (see `network::backend_cache`).
     /// `true`, `false` or a block. Inherited from the `vhosts:` group.
     #[serde(default)]
-    pub cache_backend: Option<crate::network::backend_cache::BackendCacheConfig>,
+    pub cache_backend: Option<BackendCacheConfig>,
 
     /// Global ceiling of requests per second, all clients combined; the
     /// surplus receives a static page (see `network::ratelimit`). Also
     /// accepted: `bandwith_max`.
     #[serde(default, alias = "bandwith_max")]
-    pub bandwidth_max: Option<crate::network::ratelimit::BandwidthMax>,
+    pub bandwidth_max: Option<BandwidthMax>,
 
     /// Anti-bot by proof of work (see `network::antibot`). Inherited
     /// from the `vhosts:` group.
     #[serde(default)]
-    pub antibot: Option<crate::network::antibot::AntiBotConfig>,
+    pub antibot: Option<AntiBotConfig>,
 
     /// Relays WebSocket connections (`Upgrade: websocket`) to `target`,
     /// which can then be `ws://` or `wss://`. See `network::websocket`.
@@ -960,7 +969,7 @@ pub struct RouteRule {
     /// whole vhost — a single shared counter). See `network::ratelimit`
     /// for the format. `None`: no limit.
     #[serde(default)]
-    pub ratelimit: Option<crate::network::ratelimit::RateLimitConfig>,
+    pub ratelimit: Option<RateLimitConfig>,
 
     /// Listen port of this vhost. `None`: the `port` from config.json.
     /// See `network::vhost_listen`.
@@ -970,7 +979,7 @@ pub struct RouteRule {
     /// HTTP protocol served for this vhost: `h1`, `h2` or `auto`
     /// (default). See `network::vhost_listen`.
     #[serde(default)]
-    pub protocol: Option<crate::network::vhost_listen::HttpProtocol>,
+    pub protocol: Option<HttpProtocol>,
 
     /// Narrows this route to a subset of the hosts its `vhosts:` group
     /// declares.
@@ -1136,10 +1145,7 @@ impl RouteRule {
     /// Resolves `AppConfig.smtp` for this vhost: its own block if set,
     /// otherwise the global default. Whole-object — see the field's
     /// own doc comment for why this doesn't merge the two.
-    pub fn resolved_smtp<'a>(
-        &'a self,
-        global: &'a AppConfig,
-    ) -> Option<&'a crate::smtp::smtp::SmtpConfig> {
+    pub fn resolved_smtp<'a>(&'a self, global: &'a AppConfig) -> Option<&'a SmtpConfig> {
         self.smtp.as_ref().or(global.smtp.as_ref())
     }
 

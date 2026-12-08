@@ -60,20 +60,7 @@
 //! algorithm, delay, options, IP, browser): neither forged, nor replayed
 //! elsewhere, nor loosened. The pass is `expiration . MAC`.
 
-use std::hash::BuildHasher;
-use std::net::IpAddr;
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-use hyper::header::{self, HeaderValue};
-use serde::{Deserialize, Deserializer, Serialize};
-
-use crate::AppState;
-use crate::config::config::RouteRule;
-use crate::hyper_web::HttpResponse;
-use crate::hyper_web::dev::{Middleware, Next, ServiceFuture, ServiceRequest};
-use crate::hyper_web::web;
-use crate::network::proxy::{client_ip, find_vhost_route, match_route_idx, request_host};
+use serde::{Deserialize, Serialize};
 
 /// Path where the browser sends its solution.
 pub const PASS_PATH: &str = "/.proxyauth/antibot/pass";

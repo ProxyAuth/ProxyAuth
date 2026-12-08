@@ -1,3 +1,7 @@
+use crate::databases::db::{
+    DbUserChange, UsersSource, load_recently_changed_from_config, load_users_from_config,
+};
+use crate::hyper_web::server::DEFAULT_SHUTDOWN_TIMEOUT;
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -283,7 +287,7 @@ impl AppConfig {
             Some(s) if s.is_finite() && s >= 0.0 => {
                 std::time::Duration::from_secs_f64(s.min(3600.0))
             }
-            _ => crate::hyper_web::server::DEFAULT_SHUTDOWN_TIMEOUT,
+            _ => DEFAULT_SHUTDOWN_TIMEOUT,
         }
     }
 
@@ -605,13 +609,13 @@ impl AppConfig {
             return;
         };
 
-        let Some(source) = crate::databases::db::load_users_from_config(db_cfg) else {
+        let Some(source) = load_users_from_config(db_cfg) else {
             return;
         };
 
         let fresh = source.users();
 
-        if let crate::databases::db::UsersSource::Cache(_) = &source {
+        if let UsersSource::Cache(_) = &source {
             self.apply_upserts(fresh);
             self.bump_generation();
             return;
@@ -663,10 +667,7 @@ impl AppConfig {
             return;
         };
 
-        let changes = crate::databases::db::load_recently_changed_from_config(
-            db_cfg,
-            db_cfg.incremental_window_secs,
-        );
+        let changes = load_recently_changed_from_config(db_cfg, db_cfg.incremental_window_secs);
         if changes.is_empty() {
             return;
         }
@@ -675,10 +676,8 @@ impl AppConfig {
         let mut deletions = Vec::new();
         for change in changes {
             match change {
-                crate::databases::db::DbUserChange::Upserted(u) => upserts.push(u),
-                crate::databases::db::DbUserChange::Deleted { username } => {
-                    deletions.push(username)
-                }
+                DbUserChange::Upserted(u) => upserts.push(u),
+                DbUserChange::Deleted { username } => deletions.push(username),
             }
         }
 

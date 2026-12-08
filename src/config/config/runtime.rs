@@ -57,7 +57,7 @@ pub fn load_config(path: &str) -> Arc<AppConfig> {
 
     if updated {
         let updated_str = serde_json::to_string_pretty(&config).expect("Serialization failed");
-        fs::write(path, updated_str).expect("Failed to write updated config");
+        write_config_secure(path, &updated_str).expect("Failed to write updated config");
     }
 
     // Seed roles_index for file-based users once — `users` never changes
@@ -130,11 +130,28 @@ pub fn clear_otpkey(config_path: &str, username: &str) -> Result<bool, String> {
     if cleared {
         let updated_str = serde_json::to_string_pretty(&json)
             .map_err(|e| format!("Failed to serialize the updated configuration: {e}"))?;
-        fs::write(config_path, updated_str)
+        write_config_secure(config_path, &updated_str)
             .map_err(|e| format!("Failed to write the updated configuration file: {e}"))?;
     }
 
     Ok(cleared)
+}
+
+/// Writes `config.json` back to disk with owner-only permissions (0600).
+///
+/// The file holds `token_admin`, password hashes, TOTP-adjacent state
+/// and the GeoIP key — it must never be world/group-readable, even
+/// under a permissive umask. Every write-back goes through here so the
+/// hardening cannot be forgotten at a new call site (same intent as
+/// the OIDC signing key's mode check in `proto/oidc_provider/jwt.rs`).
+pub fn write_config_secure(path: &str, content: &str) -> std::io::Result<()> {
+    fs::write(path, content)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
 }
 
 #[allow(dead_code)] // used by src/adm/registry_otp.rs
@@ -204,7 +221,7 @@ pub fn add_otpkey(config_path: &str, username: &str) -> Result<bool, String> {
     if updated {
         let updated_str = serde_json::to_string_pretty(&json)
             .map_err(|e| format!("Failed to serialize the updated configuration: {e}"))?;
-        fs::write(config_path, updated_str)
+        write_config_secure(config_path, &updated_str)
             .map_err(|e| format!("Failed to write the updated configuration file: {e}"))?;
     }
 

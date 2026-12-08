@@ -1,8 +1,11 @@
 mod helpers;
 mod tests_acme;
+mod tests_adm;
 mod tests_blakegate;
 mod tests_config;
+mod tests_crypto;
 mod tests_e2e;
+mod tests_encoders;
 mod tests_features;
 mod tests_hyper;
 mod tests_network;

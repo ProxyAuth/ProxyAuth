@@ -1,8 +1,9 @@
 use crate::encoders::compat::{b64_decode as B64_decode, b64_encode as B64_encode};
+use crate::encoders::urlencoding::decode_url;
 use crate::hyper_web::HttpRequest;
 use crate::hyper_web::HttpResponseBuilder;
 use crate::hyper_web::http::{
-    StatusCode,
+    Method, StatusCode,
     header::{CONTENT_TYPE as CONTENT_TYPE_H, HeaderValue as HeaderValueH},
 };
 use blake3;
@@ -189,23 +190,13 @@ pub static CSRF_STORE: Lazy<CsrfNonceStore> = Lazy::new(|| {
     store
 });
 
-pub fn validate_csrf_token(
-    method: &crate::hyper_web::http::Method,
-    req: &HttpRequest,
-    body: &Bytes,
-    secret: &str,
-) -> bool {
+pub fn validate_csrf_token(method: &Method, req: &HttpRequest, body: &Bytes, secret: &str) -> bool {
     let p = req.uri().path();
     if is_static_asset(p) {
         return true;
     }
 
-    if matches!(
-        method,
-        &crate::hyper_web::http::Method::GET
-            | &crate::hyper_web::http::Method::HEAD
-            | &crate::hyper_web::http::Method::OPTIONS
-    ) {
+    if matches!(method, &Method::GET | &Method::HEAD | &Method::OPTIONS) {
         return true;
     }
 
@@ -333,7 +324,7 @@ fn get_form_param(body_utf8: &str, name: &str) -> Option<String> {
         if let Some((k, v)) = pair.split_once('=')
             && k == name
         {
-            return Some(crate::encoders::urlencoding::decode_url(v));
+            return Some(decode_url(v));
         }
     }
     None

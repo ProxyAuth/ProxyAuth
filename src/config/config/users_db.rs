@@ -1,3 +1,13 @@
+use crate::config::internal_cache::InternalCacheConfig;
+use crate::network::antibot::AntiBotConfig;
+use crate::network::backend_cache::BackendCacheConfig;
+use crate::network::proxy::{normalize_host, vhost_entry_matches};
+use crate::network::ratelimit::{BandwidthMax, RateLimitConfig};
+use crate::network::security_headers::DiscoveryCsp;
+use crate::network::vhost_listen::HttpProtocol;
+use crate::proto::oidc_provider::config::OidcProviderConfig;
+use crate::smtp::smtp::SmtpConfig;
+use crate::token::registry::RegistryConfig;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use std::collections::HashMap;
 
@@ -120,14 +130,14 @@ pub struct VhostGroup {
     /// Applied to every route in this group that doesn't set its own —
     /// see `RouteRule::smtp`.
     #[serde(default)]
-    pub smtp: Option<crate::smtp::smtp::SmtpConfig>,
+    pub smtp: Option<SmtpConfig>,
 
     /// Applied to every route in this group that doesn't set its own —
     /// see `RouteRule::oidc`. In practice this is where it belongs:
     /// OIDC provider identity is a vhost-wide decision, not something
     /// that makes sense to vary route-by-route within the same vhost.
     #[serde(default)]
-    pub oidc: Option<crate::proto::oidc_provider::config::OidcProviderConfig>,
+    pub oidc: Option<OidcProviderConfig>,
 
     /// Applied to every route in this group that doesn't set its own —
     /// see `RouteRule::tag_proxyauth`.
@@ -149,28 +159,28 @@ pub struct VhostGroup {
 
     /// `discovery-csp` du vhost (voir `RouteRule::discovery_csp`).
     #[serde(default, rename = "discovery-csp", alias = "discovery_csp")]
-    pub discovery_csp: Option<crate::network::security_headers::DiscoveryCsp>,
+    pub discovery_csp: Option<DiscoveryCsp>,
 
     /// `internal_cache` settings of the vhost (see
     /// `RouteRule::internal_cache`).
     #[serde(default)]
-    pub internal_cache: Option<crate::config::internal_cache::InternalCacheConfig>,
+    pub internal_cache: Option<InternalCacheConfig>,
 
     /// Backend response cache (see `network::backend_cache`).
     /// `true`, `false` or a block. Inherited from the `vhosts:` group.
     #[serde(default)]
-    pub cache_backend: Option<crate::network::backend_cache::BackendCacheConfig>,
+    pub cache_backend: Option<BackendCacheConfig>,
 
     /// Global ceiling of requests per second, all clients combined; the
     /// surplus receives a static page (see `network::ratelimit`). Also
     /// accepted: `bandwith_max`.
     #[serde(default, alias = "bandwith_max")]
-    pub bandwidth_max: Option<crate::network::ratelimit::BandwidthMax>,
+    pub bandwidth_max: Option<BandwidthMax>,
 
     /// Anti-bot by proof of work (see `network::antibot`). Inherited
     /// from the `vhosts:` group.
     #[serde(default)]
-    pub antibot: Option<crate::network::antibot::AntiBotConfig>,
+    pub antibot: Option<AntiBotConfig>,
 
     /// WebSocket relay for the vhost's routes (see
     /// `RouteRule::forward_websocket`).
@@ -179,7 +189,7 @@ pub struct VhostGroup {
 
     /// Rate limiting of the vhost (see `RouteRule::ratelimit`).
     #[serde(default)]
-    pub ratelimit: Option<crate::network::ratelimit::RateLimitConfig>,
+    pub ratelimit: Option<RateLimitConfig>,
 
     /// Listen port of the vhost (see `RouteRule::port`).
     #[serde(default)]
@@ -187,7 +197,7 @@ pub struct VhostGroup {
 
     /// HTTP protocol of the vhost (see `RouteRule::protocol`).
     #[serde(default)]
-    pub protocol: Option<crate::network::vhost_listen::HttpProtocol>,
+    pub protocol: Option<HttpProtocol>,
 
     /// Applied to every route in this group that doesn't set its own —
     /// see `RouteRule::redirect_protect`. Setting this directly on a
@@ -233,7 +243,7 @@ pub struct VhostGroup {
     /// see `RouteRule::registry`. Whole-block replacement, not merged
     /// field by field.
     #[serde(default)]
-    pub registry: Option<crate::token::registry::RegistryConfig>,
+    pub registry: Option<RegistryConfig>,
 
     /// Access logging applied to every route in this group that doesn't
     /// set its own `log` — same override rules as `need_csrf`.
@@ -309,11 +319,10 @@ impl RouteConfig {
                     // `vhost_cert` does not name, and the browser would
                     // refuse the connection before routing even ran.
                     for entry in &route.if_vhost {
-                        let entry_norm = crate::network::proxy::normalize_host(entry);
+                        let entry_norm = normalize_host(entry);
                         let covered = group.vhost.iter().any(|g| {
-                            let g_norm = crate::network::proxy::normalize_host(g);
-                            g_norm == entry_norm
-                                || crate::network::proxy::vhost_entry_matches(&g_norm, &entry_norm)
+                            let g_norm = normalize_host(g);
+                            g_norm == entry_norm || vhost_entry_matches(&g_norm, &entry_norm)
                         });
                         if !covered {
                             panic!(

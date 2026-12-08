@@ -39,7 +39,8 @@
 
 use crate::config::config::AppState;
 use crate::encoders::compat::{b64_encode, general_purpose};
-use crate::hyper_web::{HttpRequest, HttpResponse, web};
+use crate::encoders::urlencoding::decode_url;
+use crate::hyper_web::{HttpRequest, HttpResponse, http::StatusCode, web};
 use crate::network::proxy::{find_vhost_route, request_host};
 use crate::proto::oidc_provider::authcode;
 use crate::proto::oidc_provider::jwt::signing_key;
@@ -67,11 +68,7 @@ struct TokenErrorResponse {
     error_description: String,
 }
 
-fn token_error(
-    status: crate::hyper_web::http::StatusCode,
-    error: &'static str,
-    description: &str,
-) -> HttpResponse {
+fn token_error(status: StatusCode, error: &'static str, description: &str) -> HttpResponse {
     HttpResponse::build(status)
         .append_header(("server", "ProxyAuth"))
         .append_header(("cache-control", "no-store"))
@@ -147,23 +144,19 @@ pub async fn token_handler(
 ) -> HttpResponse {
     let Some(host) = request_host(&req) else {
         return token_error(
-            crate::hyper_web::http::StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
             "invalid_request",
             "could not determine the requested host",
         );
     };
 
     let Some(rule) = find_vhost_route(Some(&host), &data.routes.routes) else {
-        return token_error(
-            crate::hyper_web::http::StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "unknown vhost",
-        );
+        return token_error(StatusCode::BAD_REQUEST, "invalid_request", "unknown vhost");
     };
 
     let Some(oidc) = &rule.oidc else {
         return token_error(
-            crate::hyper_web::http::StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
             "invalid_request",
             "OIDC is not enabled for this vhost",
         );
@@ -173,7 +166,7 @@ pub async fn token_handler(
         Ok(p) => p,
         Err(_) => {
             return token_error(
-                crate::hyper_web::http::StatusCode::BAD_REQUEST,
+                StatusCode::BAD_REQUEST,
                 "invalid_request",
                 "malformed request body",
             );
@@ -182,7 +175,7 @@ pub async fn token_handler(
 
     if params.grant_type.as_deref() != Some("authorization_code") {
         return token_error(
-            crate::hyper_web::http::StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
             "unsupported_grant_type",
             "only grant_type=authorization_code is supported",
         );
@@ -198,7 +191,7 @@ pub async fn token_handler(
 
     let (Some(client_id), Some(client_secret)) = (client_id, client_secret) else {
         return token_error(
-            crate::hyper_web::http::StatusCode::UNAUTHORIZED,
+            StatusCode::UNAUTHORIZED,
             "invalid_client",
             "client authentication is required",
         );
@@ -209,7 +202,7 @@ pub async fn token_handler(
     // presented code was otherwise valid.
     if client_id != oidc.client_id || !verify_password(&client_secret, &oidc.client_secret_hash) {
         return token_error(
-            crate::hyper_web::http::StatusCode::UNAUTHORIZED,
+            StatusCode::UNAUTHORIZED,
             "invalid_client",
             "client authentication failed",
         );
@@ -220,18 +213,14 @@ pub async fn token_handler(
     // no way to retry with the same code after this call returns,
     // even if this exact request ultimately fails a later check.
     let Some(code) = params.code.as_deref() else {
-        return token_error(
-            crate::hyper_web::http::StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "missing code",
-        );
+        return token_error(StatusCode::BAD_REQUEST, "invalid_request", "missing code");
     };
 
     let entry = match authcode::validate_and_consume_code(code) {
         Ok(e) => e,
         Err(_) => {
             return token_error(
-                crate::hyper_web::http::StatusCode::BAD_REQUEST,
+                StatusCode::BAD_REQUEST,
                 "invalid_grant",
                 "the authorization code is invalid, expired, or already used",
             );
@@ -241,7 +230,7 @@ pub async fn token_handler(
     // --- 3. client_id match (defense in depth — see module doc comment).
     if entry.client_id != client_id {
         return token_error(
-            crate::hyper_web::http::StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
             "invalid_grant",
             "this code was not issued to this client",
         );
@@ -251,14 +240,14 @@ pub async fn token_handler(
     // received for this exact code.
     let Some(redirect_uri) = params.redirect_uri.as_deref() else {
         return token_error(
-            crate::hyper_web::http::StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
             "invalid_request",
             "missing redirect_uri",
         );
     };
     if redirect_uri != entry.redirect_uri {
         return token_error(
-            crate::hyper_web::http::StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
             "invalid_grant",
             "redirect_uri does not match the one used to obtain this code",
         );
@@ -267,14 +256,14 @@ pub async fn token_handler(
     // --- 5. PKCE.
     let Some(code_verifier) = params.code_verifier.as_deref() else {
         return token_error(
-            crate::hyper_web::http::StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
             "invalid_request",
             "missing code_verifier",
         );
     };
     if !verify_pkce(code_verifier, &entry.code_challenge) {
         return token_error(
-            crate::hyper_web::http::StatusCode::BAD_REQUEST,
+            StatusCode::BAD_REQUEST,
             "invalid_grant",
             "code_verifier does not match the code_challenge presented at /authorize",
         );
@@ -298,7 +287,7 @@ pub async fn token_handler(
         Err(e) => {
             tracing::error!("Failed to sign OIDC id_token: {e}");
             return token_error(
-                crate::hyper_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+                StatusCode::INTERNAL_SERVER_ERROR,
                 "server_error",
                 "failed to sign id_token",
             );
@@ -318,7 +307,7 @@ pub async fn token_handler(
         Err(e) => {
             tracing::error!("Failed to sign OIDC access_token: {e}");
             return token_error(
-                crate::hyper_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+                StatusCode::INTERNAL_SERVER_ERROR,
                 "server_error",
                 "failed to sign access_token",
             );
@@ -349,7 +338,7 @@ fn basic_auth_credentials(req: &HttpRequest) -> Option<(String, String)> {
     let decoded = general_purpose::standard_decode(encoded);
     let decoded = String::from_utf8(decoded).ok()?;
     let (id, secret) = decoded.split_once(':')?;
-    let id = crate::encoders::urlencoding::decode_url(id);
-    let secret = crate::encoders::urlencoding::decode_url(secret);
+    let id = decode_url(id);
+    let secret = decode_url(secret);
     Some((id, secret))
 }

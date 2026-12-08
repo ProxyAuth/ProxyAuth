@@ -6,6 +6,7 @@
 pub mod challenge;
 pub mod renew;
 
+use crate::acme::renew::needs_dns01;
 use crate::config::acme::AcmeConfig;
 use crate::config::config::RouteRule;
 use std::collections::HashMap;
@@ -159,7 +160,7 @@ pub fn collect_managed_vhosts(routes: &[RouteRule]) -> Vec<ManagedVhost> {
             // rather than left in to fail every scan interval — and
             // rather than silently dropped, which would look like the
             // vhost was simply forgotten.
-            if crate::acme::renew::needs_dns01(names) {
+            if needs_dns01(names) {
                 warn!(
                     "acme: {} includes a wildcard — Let's Encrypt only issues those via DNS-01, which is manual in ProxyAuth. Automatic renewal is skipped for this certificate; run `proxyauth certbot renew {}` by hand before it expires.",
                     names.join(", "),

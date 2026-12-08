@@ -17,6 +17,7 @@
 //! Tokens are stored as a JSON blob per key (the token itself), so a
 //! lookup is a single point read — no scan needed to validate one.
 
+use crate::token::auth::generate_random_string;
 use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -100,7 +101,7 @@ pub fn create_token(username: &str, kind: ResetKind, ttl_secs: i64) -> Result<St
     use lmdb::{Transaction, WriteFlags};
 
     let env = env()?;
-    let token = crate::token::auth::generate_random_string(64);
+    let token = generate_random_string(64);
 
     let entry = ResetEntry {
         username: username.to_string(),

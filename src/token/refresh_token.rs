@@ -36,8 +36,10 @@
 use crate::AppState;
 use crate::config::config::{AppConfig, RouteRule, max_token_lifetime};
 use crate::hyper_web::http::header;
-use crate::hyper_web::{Error as WebError, HttpRequest, HttpResponse, web};
+use crate::hyper_web::{Error as WebError, HttpRequest, HttpResponse, http::StatusCode, web};
+use crate::network::proxy::{client_ip, find_vhost_route, global_proxy, request_host};
 use crate::revoke::load::{GenerationStep, advance_generation, publish_generation, revoke_token};
+use crate::token::auth::{is_ip_allowed, resolve_timezone};
 use crate::token::security::{
     TokenData, TokenKind, issue_session_token, now_secs, validate_refresh_token,
 };
@@ -154,7 +156,7 @@ pub fn issue_pair(
 /// An expiry in the configured timezone, formatted like `/auth` always
 /// has: `2026-09-17 10:00:00 +02:00`.
 pub fn format_expiry(config: &AppConfig, unix_secs: u64) -> String {
-    let tz = crate::token::auth::resolve_timezone(config);
+    let tz = resolve_timezone(config);
     Timestamp::from_second(unix_secs.min(i64::MAX as u64) as i64)
         .ok()
         .map(|t| {
@@ -175,11 +177,7 @@ pub fn pair_json(config: &AppConfig, pair: &IssuedPair) -> serde_json::Value {
     })
 }
 
-fn error_response(
-    status: crate::hyper_web::http::StatusCode,
-    code: &str,
-    description: &str,
-) -> HttpResponse {
+fn error_response(status: StatusCode, code: &str, description: &str) -> HttpResponse {
     HttpResponse::build(status)
         .append_header(("server", "ProxyAuth"))
         .insert_header((header::CACHE_CONTROL, "no-store"))
@@ -218,12 +216,12 @@ pub async fn refresh_token_dispatch(
 ) -> Result<HttpResponse, WebError> {
     use crate::hyper_web::http::StatusCode;
 
-    let host = crate::network::proxy::request_host(&req);
-    let vhost_route = crate::network::proxy::find_vhost_route(host.as_deref(), &data.routes.routes);
+    let host = request_host(&req);
+    let vhost_route = find_vhost_route(host.as_deref(), &data.routes.routes);
 
     // An OIDC vhost belongs to its backend, like /auth and /logout.
     if vhost_route.map(|r| r.oidc.is_some()).unwrap_or(false) {
-        return crate::network::proxy::global_proxy(req, body, data).await;
+        return global_proxy(req, body, data).await;
     }
 
     let (refresh_lifetime, max_lifetime) = policy(vhost_route, &data.config);
@@ -256,7 +254,7 @@ pub async fn refresh_token_dispatch(
         ));
     };
 
-    let ip = crate::network::proxy::client_ip(&req, &data.config)
+    let ip = client_ip(&req, &data.config)
         .map(|i| i.to_string())
         .unwrap_or_else(|| "-".to_string());
 
@@ -288,7 +286,7 @@ pub async fn refresh_token_dispatch(
             "unknown account",
         ));
     };
-    if !crate::token::auth::is_ip_allowed(&ip, &user) {
+    if !is_ip_allowed(&ip, &user) {
         warn!(
             "[{ip}] refresh denied for {}: address not allowed",
             user.username

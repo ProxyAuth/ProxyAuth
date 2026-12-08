@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use crate::config::config::BackendConfig;
 use crate::network::config::{LB_TUNING, LbTuning};
-use crate::network::shared_client::BoxBody;
+use crate::network::proxy::is_hop_by_hop_header;
+use crate::network::shared_client::{BoxBody, per_worker_idle, pool_timer};
 use ahash::{AHashSet, RandomState};
 use dashmap::DashMap;
 use http_body_util::{BodyExt, Empty, Full, Limited};
@@ -209,11 +210,9 @@ pub async fn get_or_build_client(backend: &str) -> ArcClient {
         .wrap_connector(connector);
 
     let client = Client::builder(TokioExecutor::new())
-        .pool_timer(crate::network::shared_client::pool_timer())
+        .pool_timer(pool_timer())
         .pool_idle_timeout(Duration::from_secs(lb().keep_alive_secs))
-        .pool_max_idle_per_host(crate::network::shared_client::per_worker_idle(
-            lb().pool_max_idle_per_host,
-        ))
+        .pool_max_idle_per_host(per_worker_idle(lb().pool_max_idle_per_host))
         .build::<_, BoxBody>(https);
 
     let arc_client = Arc::new(client);
@@ -247,11 +246,9 @@ pub async fn get_or_build_client_with_proxy(proxy_addr: &str, backend: &str) -> 
         ProxyConnector::from_proxy(https, proxy).expect("Failed to create proxy connector");
 
     let client = Client::builder(TokioExecutor::new())
-        .pool_timer(crate::network::shared_client::pool_timer())
+        .pool_timer(pool_timer())
         .pool_idle_timeout(Duration::from_secs(lb().keep_alive_secs))
-        .pool_max_idle_per_host(crate::network::shared_client::per_worker_idle(
-            lb().pool_max_idle_per_host,
-        ))
+        .pool_max_idle_per_host(per_worker_idle(lb().pool_max_idle_per_host))
         .build(proxy_connector);
 
     let arc_client = Arc::new(client);
@@ -496,9 +493,7 @@ async fn try_forward_to_backend(
     // hop-by-hop.
     for (key, value) in headers.iter() {
         let key_str = key.as_str();
-        if !key_str.eq_ignore_ascii_case("host")
-            && !crate::network::proxy::is_hop_by_hop_header(key_str)
-        {
+        if !key_str.eq_ignore_ascii_case("host") && !is_hop_by_hop_header(key_str) {
             builder = builder.header(key, value);
         }
     }

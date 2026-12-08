@@ -46,9 +46,11 @@
 //! The token is checked at open time: an already-open connection is not
 //! cut at its expiry.
 
+use crate::hyper_web::body::Body;
 use crate::hyper_web::http::header::{self, HeaderMap, HeaderValue};
 use crate::hyper_web::http::{Method, StatusCode, Version};
 use crate::hyper_web::{HttpRequest, HttpResponse};
+use crate::network::proxy::is_hop_by_hop_header;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty};
 use hyper::Uri;
@@ -263,7 +265,7 @@ pub async fn tunnel(
         };
         let mut out = HttpResponse::with_body(status, body);
         for (k, v) in headers.iter() {
-            if !crate::network::proxy::is_hop_by_hop_header(k.as_str()) {
+            if !is_hop_by_hop_header(k.as_str()) {
                 out.headers_mut().append(k.clone(), v.clone());
             }
         }
@@ -310,7 +312,7 @@ pub async fn tunnel(
             res
         }
     };
-    let res = res.set_body(crate::hyper_web::body::Body::none());
+    let res = res.set_body(Body::none());
 
     let target = full_url.to_string();
     let ip = ip.to_string();

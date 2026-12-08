@@ -36,7 +36,10 @@
 //!    with the real deserializer before it is committed — a block that
 //!    would not load is rolled back rather than left on disk.
 
-use crate::config::config::{AppConfig, RouteConfig};
+use crate::config::config::{
+    AppConfig, EmailEntry, RouteConfig, User, check_deprecated_secure_key,
+};
+use crate::databases::db::{ensure_schema, upsert_user, with_connection};
 use std::collections::BTreeSet;
 use std::io::{self, IsTerminal, Write};
 
@@ -265,7 +268,7 @@ fn read_file(path: &str) -> Result<String, String> {
 /// starting is rejected here, with the file left untouched, rather than
 /// discovered on the next restart.
 fn write_routes_checked(path: &str, contents: &str) -> Result<String, String> {
-    crate::config::config::check_deprecated_secure_key(contents)?;
+    check_deprecated_secure_key(contents)?;
     serde_yaml::from_str::<RouteConfig>(contents)
         .map_err(|e| format!("The generated routes.yml does not parse ({e}) — nothing written."))?;
 
@@ -802,15 +805,15 @@ pub fn run_users(config: &AppConfig) -> Result<(), String> {
         .map_err(|e| format!("Failed to hash password: {e}"))?
         .to_string();
 
-    let email_entries: Vec<crate::config::config::EmailEntry> = emails
+    let email_entries: Vec<EmailEntry> = emails
         .iter()
-        .map(|addr| crate::config::config::EmailEntry {
+        .map(|addr| EmailEntry {
             address: addr.clone(),
             primary: *addr == primary_email,
         })
         .collect();
 
-    let user = crate::config::config::User {
+    let user = User {
         username: username.clone(),
         password: hash.clone(),
         otpkey: None,
@@ -888,9 +891,9 @@ pub fn run_users(config: &AppConfig) -> Result<(), String> {
         // exists for reads during an outage, and a write landing there
         // would vanish on the next successful sync while looking like
         // it had succeeded.
-        crate::databases::db::with_connection(db_cfg, |conn| {
-            crate::databases::db::ensure_schema(conn)?;
-            crate::databases::db::upsert_user(conn, &user)
+        with_connection(db_cfg, |conn| {
+            ensure_schema(conn)?;
+            upsert_user(conn, &user)
         })
         .map_err(|e| format!("Database is not reachable — nothing written: {e}"))?;
 

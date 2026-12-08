@@ -1,17 +1,24 @@
 use crate::AppConfig;
 use crate::AppState;
-use crate::config::config::{AuthRequest, RouteRule, User};
+use crate::config::config::{
+    AuthRequest, RouteRule, User, resolve_must_change_password, resolve_otpkey,
+};
+use crate::encoders::base32::decode_base32_opt;
+use crate::encoders::hex::encode_hex;
+use crate::hyper_web::cookie::time::Duration as CookieDuration;
 use crate::hyper_web::cookie::{Cookie, SameSite};
 use crate::hyper_web::{
     Error as WebError, FromRequest, HttpRequest, HttpResponse, Responder,
     dev::Payload,
     error::ErrorBadRequest,
-    http::{StatusCode, header},
+    http::{Method, StatusCode, header},
     web::{self, Form, Json},
 };
 use crate::network::error::render_error_page;
-use crate::network::proxy::client_ip;
+use crate::network::proxy::{client_ip, find_vhost_route, global_proxy, request_host};
+use crate::reset::db::{ResetKind, create_token};
 use crate::token::csrf::verify_csrf_token;
+use crate::token::refresh_token::{format_expiry, issue_login_refresh_token};
 use crate::token::security::{issue_token, validate_token};
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
@@ -64,12 +71,7 @@ impl FromRequest for EitherAuth {
 
 pub fn validate_csrf(req: &HttpRequest, payload: &EitherAuth, secret: &str) -> bool {
     let m = req.method();
-    if matches!(
-        m,
-        &crate::hyper_web::http::Method::GET
-            | &crate::hyper_web::http::Method::HEAD
-            | &crate::hyper_web::http::Method::OPTIONS
-    ) {
+    if matches!(m, &Method::GET | &Method::HEAD | &Method::OPTIONS) {
         return true;
     }
 
@@ -244,11 +246,8 @@ pub async fn check_login_credentials<'a>(
             return LoginResult::Denied("Missing TOTP code");
         };
 
-        let resolved_otpkey = crate::config::config::resolve_otpkey(
-            data,
-            &matched_user.username,
-            matched_user.otpkey.as_deref(),
-        );
+        let resolved_otpkey =
+            resolve_otpkey(data, &matched_user.username, matched_user.otpkey.as_deref());
 
         let Some(totp_key) = resolved_otpkey.as_deref() else {
             warn!(
@@ -258,7 +257,7 @@ pub async fn check_login_credentials<'a>(
             return LoginResult::Denied("Missing TOTP secret");
         };
 
-        let Some(decoded_secret) = crate::encoders::base32::decode_base32_opt(totp_key) else {
+        let Some(decoded_secret) = decode_base32_opt(totp_key) else {
             warn!(
                 "Invalid base32 TOTP secret for user {}",
                 matched_user.username
@@ -266,11 +265,18 @@ pub async fn check_login_credentials<'a>(
             return LoginResult::Denied("Internal TOTP error");
         };
 
-        let totp =
-            TOTP::new(Algorithm::SHA512, 6, 0, 30, decoded_secret).expect("TOTP creation failed");
+        // `new` validates the secret geometry; a corrupted otpkey in the
+        // config must deny the login, not panic the request path.
+        let Ok(totp) = TOTP::new(Algorithm::SHA512, 6, 0, 30, decoded_secret) else {
+            warn!(
+                "TOTP construction failed for user {}",
+                matched_user.username
+            );
+            return LoginResult::Denied("Internal TOTP error");
+        };
         let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap()
+            .unwrap_or_default()
             .as_secs();
         let generated_code = totp.generate_from_seconds(now_secs);
 
@@ -289,7 +295,7 @@ pub async fn check_login_credentials<'a>(
         }
     }
 
-    let must_change = crate::config::config::resolve_must_change_password(
+    let must_change = resolve_must_change_password(
         data,
         &matched_user.username,
         matched_user.must_change_password,
@@ -350,9 +356,7 @@ pub fn establish_session(
 
     let session_max_age = max_age_session_cookie.min(config.token_expiry_seconds);
     let seconds = (expiry - Timestamp::now()).as_secs_f64().max(0.0) as u64;
-    let max_age = crate::hyper_web::cookie::time::Duration::seconds(
-        seconds.min(session_max_age as u64) as i64,
-    );
+    let max_age = CookieDuration::seconds(seconds.min(session_max_age as u64) as i64);
 
     let cookie = Cookie::build(("session_token", token_encrypt.clone()))
         .path("/")
@@ -391,7 +395,7 @@ pub fn generate_random_string(len: usize) -> String {
 
     let hash = blake3::hash(&full_input);
 
-    crate::encoders::hex::encode_hex(hash.as_bytes())
+    encode_hex(hash.as_bytes())
 }
 
 // SECURITY/RELIABILITY: previously `.expect("Invalid timezone in config")`.
@@ -446,10 +450,7 @@ pub async fn auth_options(req: HttpRequest, data: web::Data<AppState>) -> impl R
     let origin_header = req.headers().get(header::ORIGIN);
     let origin = origin_header.and_then(|v| v.to_str().ok());
 
-    let vhost_route = crate::network::proxy::find_vhost_route(
-        crate::network::proxy::request_host(&req).as_deref(),
-        &data.routes.routes,
-    );
+    let vhost_route = find_vhost_route(request_host(&req).as_deref(), &data.routes.routes);
     let allowed = vhost_route
         .and_then(|r| r.resolved_cors_origins(&data.config))
         .or(data.config.cors_origins.as_ref());
@@ -505,10 +506,7 @@ pub async fn existing_session_response(
     // to the global default otherwise. `/auth` isn't matched against
     // routes.yml by path/prefix the way a proxied request is — this
     // is what makes a per-vhost setting resolvable here at all.
-    let vhost_route = crate::network::proxy::find_vhost_route(
-        crate::network::proxy::request_host(req).as_deref(),
-        &data.routes.routes,
-    );
+    let vhost_route = find_vhost_route(request_host(req).as_deref(), &data.routes.routes);
 
     let session_cookie_enabled = vhost_route
         .map(|r| r.session_cookie_enabled(&data.config))
@@ -618,10 +616,7 @@ pub async fn auth(
     // Resolved once per request — see existing_session_response's own
     // copy of this comment for why `/auth` needs this at all, unlike
     // a proxied request.
-    let vhost_route = crate::network::proxy::find_vhost_route(
-        crate::network::proxy::request_host(&req).as_deref(),
-        &data.routes.routes,
-    );
+    let vhost_route = find_vhost_route(request_host(&req).as_deref(), &data.routes.routes);
     let session_cookie_enabled = vhost_route
         .map(|r| r.session_cookie_enabled(&data.config))
         .unwrap_or(data.config.session_cookie);
@@ -759,11 +754,7 @@ pub async fn auth(
             // working until every worker restarted, defeating the
             // point of the reset endpoint. See
             // `AppState::otp_overrides`.
-            let resolved_otpkey = crate::config::config::resolve_otpkey(
-                &data,
-                &user.username,
-                user.otpkey.as_deref(),
-            );
+            let resolved_otpkey = resolve_otpkey(&data, &user.username, user.otpkey.as_deref());
 
             let totp_key = match resolved_otpkey.as_deref() {
                 Some(key) => key,
@@ -773,7 +764,7 @@ pub async fn auth(
                 }
             };
 
-            let decoded_secret = match crate::encoders::base32::decode_base32_opt(totp_key) {
+            let decoded_secret = match decode_base32_opt(totp_key) {
                 Some(bytes) => bytes,
                 None => {
                     warn!("Invalid base32 TOTP secret for user {}", user.username);
@@ -781,12 +772,16 @@ pub async fn auth(
                 }
             };
 
-            let totp = TOTP::new(Algorithm::SHA512, 6, 0, 30, decoded_secret)
-                .expect("TOTP creation failed");
+            // Same guard as the other TOTP site: a corrupted secret
+            // denies the login instead of panicking the request.
+            let Ok(totp) = TOTP::new(Algorithm::SHA512, 6, 0, 30, decoded_secret) else {
+                warn!("TOTP construction failed for user {}", user.username);
+                return render_error_page(&req, data.clone(), "Internal TOTP error").await;
+            };
 
             let now_secs = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
-                .unwrap()
+                .unwrap_or_default()
                 .as_secs();
             let generated_code = totp.generate_from_seconds(now_secs);
 
@@ -809,11 +804,8 @@ pub async fn auth(
         // this account is flagged must_change_password (a temporary
         // password an admin just set, or a not-yet-completed
         // reset-password), don't issue a normal session yet.
-        let must_change = crate::config::config::resolve_must_change_password(
-            &data,
-            &user.username,
-            user.must_change_password,
-        );
+        let must_change =
+            resolve_must_change_password(&data, &user.username, user.must_change_password);
         if must_change {
             let Some(page_change_password) = page_change_password else {
                 warn!(
@@ -828,11 +820,7 @@ pub async fn auth(
                     .await;
             };
 
-            let token = match crate::reset::db::create_token(
-                &user.username,
-                crate::reset::db::ResetKind::FirstLogin,
-                3600,
-            ) {
+            let token = match create_token(&user.username, ResetKind::FirstLogin, 3600) {
                 Ok(t) => t,
                 Err(e) => {
                     warn!("[{}] failed to create a first-login reset token: {}", ip, e);
@@ -979,7 +967,7 @@ pub async fn auth(
             let max_lifetime = vhost_route
                 .map(|r| r.resolved_session_refresh(&data.config).max_lifetime_secs)
                 .unwrap_or(data.config.session_max_lifetime_secs);
-            match crate::token::refresh_token::issue_login_refresh_token(
+            match issue_login_refresh_token(
                 &auth.username,
                 index_user,
                 &id_token,
@@ -993,7 +981,7 @@ pub async fn auth(
                             "token": token_encrypt,
                             "expires_at": expires_at_str,
                             "refresh_token": refresh_token,
-                            "refresh_token_expires_at": crate::token::refresh_token::format_expiry(
+                            "refresh_token_expires_at": format_expiry(
                                 &data.config,
                                 refresh_expires_at,
                             ),
@@ -1015,7 +1003,7 @@ pub async fn auth(
             "expires_at": expires_at_str,
         }))
     } else {
-        let ip = crate::network::proxy::client_ip(&req, &data.config)
+        let ip = client_ip(&req, &data.config)
             .map(|i| i.to_string())
             .unwrap_or_else(|| "-".to_string());
 
@@ -1068,13 +1056,10 @@ pub async fn auth_dispatch(
     body: web::Bytes,
     data: web::Data<AppState>,
 ) -> Result<HttpResponse, WebError> {
-    let vhost_route = crate::network::proxy::find_vhost_route(
-        crate::network::proxy::request_host(&req).as_deref(),
-        &data.routes.routes,
-    );
+    let vhost_route = find_vhost_route(request_host(&req).as_deref(), &data.routes.routes);
 
     if vhost_route.map(|r| r.oidc.is_some()).unwrap_or(false) {
-        return crate::network::proxy::global_proxy(req, body, data).await;
+        return global_proxy(req, body, data).await;
     }
 
     let content_type = req

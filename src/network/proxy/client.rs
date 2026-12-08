@@ -7,8 +7,16 @@ use super::routes::{
 };
 use crate::AppState;
 use crate::config::config::RouteRule;
+use crate::config::internal_cache::CachePolicy;
 use crate::hyper_web::{Error, HttpRequest, HttpResponse, http::StatusCode, http::header, web};
 use crate::network::accesslog::LogContext;
+use crate::network::fs_cache::{FileHandle, canonicalize, kind, pool_for, read};
+use crate::network::proxy::request_cookie;
+use crate::token::refresh::{
+    SessionRefresh, is_signed_in, mark_signed_in, refresh_session, remember_renewal,
+    take_renewal_cookie, token_came_from_cookie,
+};
+use crate::token::security::validate_session;
 use std::path::Path;
 use tracing::warn;
 pub(crate) fn content_type_for(path: &Path) -> &'static str {
@@ -122,7 +130,7 @@ pub async fn serve_static_file(
             .body("500 Internal Server Error");
     };
 
-    let root = match crate::network::fs_cache::canonicalize(Path::new(static_path)).await {
+    let root = match canonicalize(Path::new(static_path)).await {
         Ok(p) => p,
         Err(e) => {
             warn!(
@@ -135,7 +143,7 @@ pub async fn serve_static_file(
         }
     };
 
-    let root_is_file = match crate::network::fs_cache::kind(&root).await {
+    let root_is_file = match kind(&root).await {
         Ok((is_file, _)) => is_file,
         Err(e) => {
             return static_read_error_response(&rule.prefix, &root, &e);
@@ -148,15 +156,12 @@ pub async fn serve_static_file(
     // `/robots.txt` or `/favicon.ico` route).
     let max_age = rule.cache_duration_secs.unwrap_or(cache_duration_secs);
     if root_is_file {
-        let policy = crate::config::internal_cache::CachePolicy::new(
-            &data.config.internal_cache,
-            rule.internal_cache.as_ref(),
-        );
-        return match crate::network::fs_cache::read(
+        let policy = CachePolicy::new(&data.config.internal_cache, rule.internal_cache.as_ref());
+        return match read(
             &root,
             guess_content_type(&root),
             &policy,
-            crate::network::fs_cache::pool_for(Some(rule)).as_deref(),
+            pool_for(Some(rule)).as_deref(),
         )
         .await
         {
@@ -202,7 +207,7 @@ pub async fn serve_static_file(
 
     let mut candidate = root.join(remainder);
 
-    let is_dir = crate::network::fs_cache::kind(&candidate)
+    let is_dir = kind(&candidate)
         .await
         .map(|(_, is_dir)| is_dir)
         .unwrap_or(false);
@@ -210,7 +215,7 @@ pub async fn serve_static_file(
         candidate = candidate.join(&rule.static_index);
     }
 
-    let resolved = match crate::network::fs_cache::canonicalize(&candidate).await {
+    let resolved = match canonicalize(&candidate).await {
         Ok(p) => p,
         Err(e) => {
             return static_read_error_response(&rule.prefix, &candidate, &e);
@@ -229,15 +234,12 @@ pub async fn serve_static_file(
             .body("403 Forbidden");
     }
 
-    let policy = crate::config::internal_cache::CachePolicy::new(
-        &data.config.internal_cache,
-        rule.internal_cache.as_ref(),
-    );
-    match crate::network::fs_cache::read(
+    let policy = CachePolicy::new(&data.config.internal_cache, rule.internal_cache.as_ref());
+    match read(
         &resolved,
         guess_content_type(&resolved),
         &policy,
-        crate::network::fs_cache::pool_for(Some(rule)).as_deref(),
+        pool_for(Some(rule)).as_deref(),
     )
     .await
     {
@@ -255,7 +257,7 @@ pub async fn serve_static_file(
 /// body — the browser keeps its copy and nothing is transferred.
 pub async fn static_file_response(
     path: &Path,
-    file: crate::network::fs_cache::FileHandle,
+    file: FileHandle,
     rule: &RouteRule,
     max_age: u64,
     req: &HttpRequest,
@@ -377,7 +379,7 @@ pub async fn check_static_auth(
             if !is_secure_request(req, &data.config) {
                 return None;
             }
-            crate::network::proxy::request_cookie(req, "session_token")
+            request_cookie(req, "session_token")
         });
 
     let Some(token_header) = token_header else {
@@ -436,18 +438,18 @@ pub async fn validate_and_refresh(
     token: &str,
     ip: &str,
 ) -> Result<(String, String, u64), String> {
-    let session = crate::token::security::validate_session(token, data, &data.config, ip).await?;
+    let session = validate_session(token, data, &data.config, ip).await?;
 
-    match crate::token::refresh::refresh_session(req, data, rule, &session).await {
-        crate::token::refresh::SessionRefresh::Keep => {
-            if crate::token::refresh::token_came_from_cookie(req) {
-                crate::token::refresh::mark_signed_in(req);
+    match refresh_session(req, data, rule, &session).await {
+        SessionRefresh::Keep => {
+            if token_came_from_cookie(req) {
+                mark_signed_in(req);
             }
         }
-        crate::token::refresh::SessionRefresh::Renewed(cookie) => {
-            crate::token::refresh::remember_renewal(req, cookie);
+        SessionRefresh::Renewed(cookie) => {
+            remember_renewal(req, cookie);
         }
-        crate::token::refresh::SessionRefresh::TooOld => {
+        SessionRefresh::TooOld => {
             return Err("session reached session_max_lifetime_secs".to_string());
         }
     }
@@ -477,7 +479,7 @@ pub async fn refresh_on_public_route(
 ) {
     if !rule.session_cookie_enabled(&data.config)
         || !rule.resolved_session_refresh(&data.config).enabled()
-        || !crate::token::refresh::token_came_from_cookie(req)
+        || !token_came_from_cookie(req)
         || !is_secure_request(req, &data.config)
     {
         return;
@@ -495,24 +497,22 @@ pub async fn refresh_on_public_route(
         .map(|i| i.to_string())
         .unwrap_or_else(|| "-".to_string());
 
-    match crate::token::security::validate_session(token, data, &data.config, &ip).await {
-        Ok(session) => {
-            match crate::token::refresh::refresh_session(req, data, rule, &session).await {
-                crate::token::refresh::SessionRefresh::Keep => {
-                    crate::token::refresh::mark_signed_in(req);
-                }
-                crate::token::refresh::SessionRefresh::Renewed(new_cookie) => {
-                    crate::token::refresh::remember_renewal(req, new_cookie);
-                }
-                crate::token::refresh::SessionRefresh::TooOld => clear_session_cookie(req),
+    match validate_session(token, data, &data.config, &ip).await {
+        Ok(session) => match refresh_session(req, data, rule, &session).await {
+            SessionRefresh::Keep => {
+                mark_signed_in(req);
             }
-        }
+            SessionRefresh::Renewed(new_cookie) => {
+                remember_renewal(req, new_cookie);
+            }
+            SessionRefresh::TooOld => clear_session_cookie(req),
+        },
         Err(_) => clear_session_cookie(req),
     }
 }
 
 pub fn clear_session_cookie(req: &HttpRequest) {
-    crate::token::refresh::remember_renewal(
+    remember_renewal(
         req,
         "session_token=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict".to_string(),
     );
@@ -531,7 +531,7 @@ pub async fn global_proxy(
     // browser holding a token about to be refused.
     match result {
         Ok(mut resp) => {
-            if let Some(cookie) = crate::token::refresh::take_renewal_cookie(&req) {
+            if let Some(cookie) = take_renewal_cookie(&req) {
                 match header::HeaderValue::from_str(&cookie) {
                     Ok(value) => {
                         let headers = resp.headers_mut();
@@ -553,7 +553,7 @@ pub async fn global_proxy(
                     }
                     Err(e) => warn!("renewed session cookie could not be attached: {e}"),
                 }
-            } else if crate::token::refresh::is_signed_in(&req) {
+            } else if is_signed_in(&req) {
                 signed_in_cache_policy(&req, &mut resp);
             }
             Ok(resp)

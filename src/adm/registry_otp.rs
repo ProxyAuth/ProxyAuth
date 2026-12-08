@@ -2,9 +2,12 @@ use crate::AppState;
 use crate::adm::method_otp::{generate_base32_secret, generate_otpauth_uri};
 use crate::adm::stats::is_valid_admin_token;
 use crate::config::config::{add_otpkey, clear_otpkey, resolve_otpkey};
+use crate::databases::cache::patch_otpkey;
+use crate::databases::db::{ensure_schema, load_user_by_username, update_otpkey, with_connection};
 use crate::hyper_web::{
     HttpRequest, HttpResponse, HttpResponseBuilder, Responder, http::header, web,
 };
+use crate::network::proxy::{find_vhost_route, request_host};
 use crate::token::auth::{is_ip_allowed, verify_credentials_constant_time};
 use crate::totp::Algorithm;
 use serde::{Deserialize, Serialize};
@@ -49,9 +52,9 @@ async fn clear_otpkey_anywhere(data: &web::Data<AppState>, username: &str) -> Re
     // persist_db_password_change.
     let username_owned = username.to_string();
     let outcome = tokio::task::spawn_blocking(move || {
-        crate::databases::db::with_connection(&db_cfg, |conn| {
-            crate::databases::db::ensure_schema(conn)?;
-            crate::databases::db::update_otpkey(conn, &username_owned, None)
+        with_connection(&db_cfg, |conn| {
+            ensure_schema(conn)?;
+            update_otpkey(conn, &username_owned, None)
         })
     })
     .await
@@ -66,8 +69,8 @@ async fn clear_otpkey_anywhere(data: &web::Data<AppState>, username: &str) -> Re
             if let Some(db_cfg) = db_cfg_for_reread {
                 let username_for_reread = username.to_string();
                 if let Ok(Ok(Some(updated_user))) = tokio::task::spawn_blocking(move || {
-                    crate::databases::db::with_connection(&db_cfg, |conn| {
-                        crate::databases::db::load_user_by_username(conn, &username_for_reread)
+                    with_connection(&db_cfg, |conn| {
+                        load_user_by_username(conn, &username_for_reread)
                     })
                 })
                 .await
@@ -82,7 +85,7 @@ async fn clear_otpkey_anywhere(data: &web::Data<AppState>, username: &str) -> Re
             // logged on failure — the real database write already
             // succeeded, so this doesn't change the outcome reported
             // to the caller either way.
-            if let Err(e) = crate::databases::cache::patch_otpkey(username, None) {
+            if let Err(e) = patch_otpkey(username, None) {
                 warn!(
                     "Failed to patch LMDB fallback cache after clearing otpkey for {username}: {e}"
                 );
@@ -152,9 +155,9 @@ async fn add_otpkey_anywhere(data: &web::Data<AppState>, username: &str) -> Resu
     let username_owned = username.to_string();
     let secret_owned = secret.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        crate::databases::db::with_connection(&db_cfg, |conn| {
-            crate::databases::db::ensure_schema(conn)?;
-            crate::databases::db::update_otpkey(conn, &username_owned, Some(&secret_owned))
+        with_connection(&db_cfg, |conn| {
+            ensure_schema(conn)?;
+            update_otpkey(conn, &username_owned, Some(&secret_owned))
         })
     })
     .await
@@ -166,8 +169,8 @@ async fn add_otpkey_anywhere(data: &web::Data<AppState>, username: &str) -> Resu
             if let Some(db_cfg) = db_cfg_for_reread {
                 let username_for_reread = username.to_string();
                 if let Ok(Ok(Some(updated_user))) = tokio::task::spawn_blocking(move || {
-                    crate::databases::db::with_connection(&db_cfg, |conn| {
-                        crate::databases::db::load_user_by_username(conn, &username_for_reread)
+                    with_connection(&db_cfg, |conn| {
+                        load_user_by_username(conn, &username_for_reread)
                     })
                 })
                 .await
@@ -180,7 +183,7 @@ async fn add_otpkey_anywhere(data: &web::Data<AppState>, username: &str) -> Resu
             // stale (here: the pre-enrollment, nonexistent) secret if
             // the database goes unreachable before the next full
             // refresh.
-            if let Err(e) = crate::databases::cache::patch_otpkey(username, Some(&secret)) {
+            if let Err(e) = patch_otpkey(username, Some(&secret)) {
                 warn!(
                     "Failed to patch LMDB fallback cache after provisioning otpkey for {username}: {e}"
                 );
@@ -206,10 +209,7 @@ pub struct OtpAuthUriResponse {
     pub otpkey: String,
 }
 
-pub async fn get_otpauth_uri_option(
-    req: HttpRequest,
-    data: web::Data<AppState>,
-) -> impl crate::hyper_web::Responder {
+pub async fn get_otpauth_uri_option(req: HttpRequest, data: web::Data<AppState>) -> impl Responder {
     let origin_header = req.headers().get(header::ORIGIN);
     let origin = origin_header.and_then(|v| v.to_str().ok());
 
@@ -342,10 +342,7 @@ pub async fn get_otpauth_uri(
     // validation itself uses — is the fix.
     let current_otpkey = resolve_otpkey(&data, &auth.username, user.otpkey.as_deref());
     if current_otpkey.is_some() {
-        let vhost_route = crate::network::proxy::find_vhost_route(
-            crate::network::proxy::request_host(&req).as_deref(),
-            &data.routes.routes,
-        );
+        let vhost_route = find_vhost_route(request_host(&req).as_deref(), &data.routes.routes);
         let reenroll_allowed = vhost_route
             .map(|r| r.totp_reenroll_allowed())
             .unwrap_or(false);

@@ -2,6 +2,7 @@ use crate::hyper_web::dev::{Middleware, Next, ServiceFuture, ServiceRequest};
 use crate::hyper_web::http::header;
 use crate::hyper_web::http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue, SERVER};
 use crate::hyper_web::web;
+use crate::network::proxy::{find_vhost_route, request_host};
 
 use crate::AppState;
 
@@ -20,7 +21,7 @@ impl Middleware for CorsMiddleware {
         // Captured now, alongside `origin` — `req` moves into
         // `self.service.call(req)` below and isn't available anymore
         // once the response is being awaited.
-        let host = crate::network::proxy::request_host(req.request());
+        let host = request_host(req.request());
 
         let fut = next.call(req);
 
@@ -28,8 +29,7 @@ impl Middleware for CorsMiddleware {
             let mut res = fut.await?;
 
             if let Some(origin_str) = origin {
-                let vhost_route =
-                    crate::network::proxy::find_vhost_route(host.as_deref(), &config.routes.routes);
+                let vhost_route = find_vhost_route(host.as_deref(), &config.routes.routes);
                 let cors_origins = vhost_route
                     .and_then(|r| r.resolved_cors_origins(&config.config))
                     .or(config.config.cors_origins.as_ref());

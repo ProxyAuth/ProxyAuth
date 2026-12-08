@@ -45,7 +45,7 @@
 pub mod authcode;
 pub mod authorize;
 pub mod config;
-mod der;
+pub mod der;
 pub mod discovery;
 pub mod jwt;
 pub mod logout;

@@ -1,7 +1,11 @@
 use super::config::{LockdownState, OnSoftware, SoftwareGuard};
 use super::pages::{MAIN_JS, WORKER_JS};
 use super::rule::{now_ms, query_param};
-use super::*;
+use crate::encoders::hex::encode_hex;
+use crate::network::antibot::{
+    LockdownRule, gpu_hash, gpu_meets, no_hardware_gpu, software_renderer,
+};
+use std::sync::{Arc, OnceLock};
 
 pub const JS_PREFIX: &str = "/.proxyauth/antibot/js/";
 
@@ -67,7 +71,7 @@ pub fn register_pending_full(
             map.clear();
         }
     }
-    let token = crate::encoders::hex::encode_hex(&random_bytes::<16>()?);
+    let token = encode_hex(&random_bytes::<16>()?);
     let key: [u8; 32] = random_bytes::<32>()?;
     let gpu = gpu
         .map(|guard| (guard, &guard.cfg))

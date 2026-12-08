@@ -34,15 +34,18 @@
 use crate::AppConfig;
 use crate::AppState;
 use crate::config::config::{EmailEntry, RouteRule, User};
-use crate::databases::db::NewUserOutcome;
+use crate::databases::db::{
+    NewUserOutcome, ensure_schema, insert_new_user, load_user_by_username, with_connection,
+};
 use crate::hyper_web::{
     Error as WebError, FromRequest, HttpRequest, HttpResponse, Responder,
     dev::Payload,
     error::ErrorBadRequest,
+    http::StatusCode,
     web::{self, Form, Json},
 };
 use crate::network::error::render_error_page;
-use crate::network::proxy::client_ip;
+use crate::network::proxy::{client_ip, request_host};
 use crate::token::csrf::verify_csrf_token;
 use argon2::Argon2;
 use argon2::password_hash::PasswordHasher;
@@ -376,7 +379,7 @@ fn collides_in_memory(config: &AppConfig, username: &str, email: &str) -> bool {
 
 // ── Handler ────────────────────────────────────────────────────
 
-fn plain(status: crate::hyper_web::http::StatusCode, body: impl Into<String>) -> HttpResponse {
+fn plain(status: StatusCode, body: impl Into<String>) -> HttpResponse {
     HttpResponse::build(status)
         .append_header(("server", "ProxyAuth"))
         .body(body.into())
@@ -386,10 +389,7 @@ fn conflict() -> HttpResponse {
     // Same message for a taken username and a taken email: telling
     // them apart would turn this endpoint into an email-enumeration
     // oracle for every address on file.
-    plain(
-        crate::hyper_web::http::StatusCode::CONFLICT,
-        "Username or email already in use",
-    )
+    plain(StatusCode::CONFLICT, "Username or email already in use")
 }
 
 enum StoreOutcome {
@@ -418,9 +418,9 @@ fn store_new_user(
 
     let user = build_new_user(username, hash, email, reg);
 
-    let result = crate::databases::db::with_connection(db_cfg, |conn| {
-        crate::databases::db::ensure_schema(conn)?;
-        crate::databases::db::insert_new_user(conn, &user)
+    let result = with_connection(db_cfg, |conn| {
+        ensure_schema(conn)?;
+        insert_new_user(conn, &user)
     });
 
     match result {
@@ -429,12 +429,10 @@ fn store_new_user(
             // (other instances pick it up on their next incremental
             // scan). Prefer the row as re-read from the database; fall
             // back to what we just wrote.
-            let fresh = crate::databases::db::with_connection(db_cfg, |conn| {
-                crate::databases::db::load_user_by_username(conn, username)
-            })
-            .ok()
-            .flatten()
-            .unwrap_or(user);
+            let fresh = with_connection(db_cfg, |conn| load_user_by_username(conn, username))
+                .ok()
+                .flatten()
+                .unwrap_or(user);
             data.config.upsert_db_user_now(fresh);
             data.config.bump_generation();
             StoreOutcome::Stored(NewUserOutcome::Created)
@@ -451,7 +449,7 @@ pub async fn registry_route(
 ) -> impl Responder {
     use crate::hyper_web::http::StatusCode;
 
-    let host = crate::network::proxy::request_host(&req);
+    let host = request_host(&req);
     let Some(route) = find_registry_route(host.as_deref(), &data.routes.routes) else {
         return plain(StatusCode::NOT_FOUND, "Not Found");
     };

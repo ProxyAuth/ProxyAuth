@@ -38,12 +38,15 @@
 //!   of minting one each. That deduplication is per process.
 
 use crate::AppState;
-use crate::config::config::{RouteRule, SessionRefreshPolicy};
+use crate::config::config::{AppConfig, RouteRule, SessionRefreshPolicy};
+use crate::hyper_web::cookie::time::Duration as CookieDuration;
 use crate::hyper_web::cookie::{Cookie, SameSite};
+use crate::hyper_web::http::header::AUTHORIZATION;
 use crate::hyper_web::{HttpRequest, web};
+use crate::revoke::db::RevokedTokenMap;
 use crate::revoke::load::{revoke_token_after, rotated_key, unpack_rotation};
 use crate::token::auth::generate_random_string;
-use crate::token::security::{TokenData, ValidSession, issue_session_token, now_secs};
+use crate::token::security::{TokenData, ValidSession, is_token_id, issue_session_token, now_secs};
 use dashmap::DashMap;
 use std::sync::OnceLock;
 use tracing::{debug, info, warn};
@@ -155,7 +158,7 @@ pub fn renewed_expiry(
 /// an `Authorization: Bearer` header.
 pub fn token_came_from_cookie(req: &HttpRequest) -> bool {
     !req.headers()
-        .get(crate::hyper_web::http::header::AUTHORIZATION)
+        .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.starts_with("Bearer "))
 }
@@ -232,8 +235,7 @@ pub async fn refresh_session(
         session_started_at: started_at,
         // An id that cannot be carried is simply left out: the old token
         // then keeps its full grace period, and the session still works.
-        previous_token_id: crate::token::security::is_token_id(&session.token_id)
-            .then(|| session.token_id.clone()),
+        previous_token_id: is_token_id(&session.token_id).then(|| session.token_id.clone()),
         ..TokenData::default()
     };
 
@@ -318,11 +320,7 @@ pub fn predecessor_deadline(
 
 /// Ends the predecessor of a session being logged out, at once: after a
 /// logout there is no in-flight request worth protecting.
-pub async fn retire_predecessor_now(
-    previous: &str,
-    lifetime: u64,
-    revoked: &crate::revoke::db::RevokedTokenMap,
-) {
+pub async fn retire_predecessor_now(previous: &str, lifetime: u64, revoked: &RevokedTokenMap) {
     let no_margin = SessionRefreshPolicy {
         interval_secs: 0,
         grace_secs: 0,
@@ -341,7 +339,7 @@ async fn retire_predecessor(
     policy: &SessionRefreshPolicy,
     lifetime: u64,
     now: u64,
-    revoked: &crate::revoke::db::RevokedTokenMap,
+    revoked: &RevokedTokenMap,
 ) {
     let existing = revoked.get(&rotated_key(previous)).map(|v| *v);
     let Some((refuse_from, purge_at)) = predecessor_deadline(existing, policy, lifetime, now)
@@ -388,7 +386,7 @@ pub fn session_cookie(
 
     Cookie::build(("session_token", token.to_string()))
         .path("/")
-        .max_age(crate::hyper_web::cookie::time::Duration::seconds(max_age))
+        .max_age(CookieDuration::seconds(max_age))
         .http_only(true)
         .secure(true)
         .same_site(SameSite::Strict)
@@ -425,10 +423,7 @@ pub fn take_renewal_cookie(req: &HttpRequest) -> Option<String> {
 
 /// Startup summary of the renewal policy: the global one, every vhost
 /// that overrides it, and settings that cannot work.
-pub fn describe_policies(
-    config: &crate::config::config::AppConfig,
-    routes: &[RouteRule],
-) -> Vec<String> {
+pub fn describe_policies(config: &AppConfig, routes: &[RouteRule]) -> Vec<String> {
     let lifetime = config.token_expiry_seconds.max(0) as u64;
     let describe = |p: &SessionRefreshPolicy| {
         if !p.enabled() {
