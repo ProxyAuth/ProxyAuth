@@ -1,10 +1,9 @@
 //! Compatibility layer with the base64 crate API to ease migration
 
-use crate::encoders::base64;
 
 /// Module mimicking `base64::engine::general_purpose` with public functions
 pub mod general_purpose {
-    use super::*;
+    use crate::encoders::base64;
 
     /// Encode data as standard base64 with padding
     pub fn standard_encode(data: &[u8]) -> String {

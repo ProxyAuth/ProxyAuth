@@ -1,8 +1,11 @@
 use super::config::{LockdownState, OnSoftware, SoftwareGuard};
 use super::pages::{MAIN_JS, WORKER_JS};
 use super::rule::{now_ms, query_param};
-use super::*;
 use crate::encoders::hex::encode_hex;
+use crate::network::antibot::{
+    LockdownRule, gpu_hash, gpu_meets, no_hardware_gpu, software_renderer,
+};
+use std::sync::{Arc, OnceLock};
 
 pub const JS_PREFIX: &str = "/.proxyauth/antibot/js/";
 

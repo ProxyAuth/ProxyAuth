@@ -1,5 +1,9 @@
-use super::*;
 use crate::VERSION;
+use crate::network::antibot::{BanConfig, now_ms, query_param, software_renderer};
+use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 pub fn hostname_matches(host: &str, domains: &[String]) -> bool {
     let h = host.trim_end_matches('.').to_ascii_lowercase();

@@ -1,11 +1,24 @@
+use super::CHALLENGE_MAX_AGE_MS;
 use super::config::{
     AntiBotConfig, CoreUsage, LevelCount, LoadLevel, LoadScope, LockdownRule, LockdownSpec,
     LockdownState, Page, SoftwareGuard, Traffic,
 };
 use super::detector::{Detector, csv_writer};
-use super::*;
+use crate::config::config::RouteRule;
 use crate::encoders::hex::{decode_hex, encode_hex};
+use crate::hyper_web::dev::ServiceRequest;
+use crate::hyper_web::http::header;
+use crate::network::antibot::{
+    Algorithm, FLAG_REJECT_HEADLESS, FLAG_REJECT_SOFTWARE_GL, FLAG_SCALE_WORKERS, FLAG_WEBGL,
+    MAX_DIFFICULTY, expected_hashes, load_store, save_all_stores, server_software, server_traffic,
+    write_exports,
+};
 use crate::network::ipnet::IpNet;
+use crate::network::proxy::{find_vhost_route, match_route_idx};
+use ahash::RandomState;
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub struct Rule {
     pub cfg: AntiBotConfig,
@@ -204,7 +217,7 @@ impl Rule {
 }
 
 fn random_u64() -> u64 {
-    std::collections::hash_map::RandomState::new().hash_one(
+    RandomState::new().hash_one(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())

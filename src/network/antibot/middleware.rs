@@ -6,8 +6,23 @@ use super::config::OnSoftware;
 use super::detector::ClientInfo;
 use super::pages::SCRIPT_HTML;
 use super::rule::{Registry, Rule, ct_eq, now_ms, query_param, registry, safe_redirect};
-use super::*;
+use super::{CHALLENGE_MAX_AGE_MS, COOKIE};
+use crate::AppState;
+use crate::hyper_web::HttpResponse;
+use crate::hyper_web::dev::{Middleware, Next, ServiceFuture, ServiceRequest};
+use crate::hyper_web::http::header;
+use crate::hyper_web::web;
+use crate::network::antibot::{
+    Algorithm, FLAG_REJECT_HEADLESS, FLAG_REJECT_SOFTWARE_GL, FLAG_SCALE_WORKERS, FLAG_WEBGL,
+    Language, LockdownRule, MAX_DIFFICULTY, PASS_PATH, PassState, challenge_for, expected_webgl,
+    hostname_allowed, meets_bits, no_hardware_gpu, pass_cookie, pass_issued, pass_state, resolve,
+    server_traffic, software_renderer, user_agent, worker_bits,
+};
 use crate::network::proxy::html_escape;
+use crate::network::proxy::{client_ip, request_host};
+use hyper::header::HeaderValue;
+use std::net::IpAddr;
+use std::time::Duration;
 
 pub struct AntiBot {
     pub state: web::Data<AppState>,

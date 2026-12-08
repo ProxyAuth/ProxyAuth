@@ -69,9 +69,9 @@ pub fn signed_in_cache_policy(req: &HttpRequest, resp: &mut HttpResponse) {
 }
 
 // The two large forwarding functions and the top-level dispatch live in
-// sibling modules to keep this file at a readable size. `use super::*`
-// in each child re-uses the import block above, so the whole module
-// keeps a single source of truth for its dependencies.
+// sibling modules to keep this file at a readable size. Each child
+// imports its dependencies explicitly from their defining modules; the
+// import block above serves this file only.
 mod inner;
 mod with_proxy;
 mod without_proxy;
