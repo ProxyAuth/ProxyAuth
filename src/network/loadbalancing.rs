@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::config::BackendConfig;
 use crate::network::config::{LB_TUNING, LbTuning};
+use crate::network::proxy::is_hop_by_hop_header;
 use crate::network::shared_client::BoxBody;
 use ahash::{AHashSet, RandomState};
 use dashmap::DashMap;
@@ -496,9 +497,7 @@ async fn try_forward_to_backend(
     // hop-by-hop.
     for (key, value) in headers.iter() {
         let key_str = key.as_str();
-        if !key_str.eq_ignore_ascii_case("host")
-            && !crate::network::proxy::is_hop_by_hop_header(key_str)
-        {
+        if !key_str.eq_ignore_ascii_case("host") && !is_hop_by_hop_header(key_str) {
             builder = builder.header(key, value);
         }
     }

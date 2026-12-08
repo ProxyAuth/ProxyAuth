@@ -1,5 +1,9 @@
 use super::*;
 
+use crate::network::backend_cache::{Step as CacheStep, begin as backend_cache_begin};
+use crate::network::proxy::request_cookie;
+use crate::network::websocket::normalize_target_url;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Proxy SOCKS/HTTP upstream proxy
 // ─────────────────────────────────────────────────────────────────────────────
@@ -171,7 +175,7 @@ pub async fn proxy_with_proxy(
     }
     // `ws://`/`wss://` targets (forward_websocket) map to http/https for
     // ordinary requests on the same route.
-    let full_url = crate::network::websocket::normalize_target_url(target_url);
+    let full_url = normalize_target_url(target_url);
 
     let client = get_or_build_client_proxy(
         ClientOptions {
@@ -208,7 +212,7 @@ pub async fn proxy_with_proxy(
                 if !is_secure_request(&req, &data.config) {
                     return None;
                 }
-                crate::network::proxy::request_cookie(&req, "session_token")
+                request_cookie(&req, "session_token")
             });
 
         let Some(token_header) = token_header else {
@@ -489,7 +493,7 @@ pub async fn proxy_with_proxy(
     // ── send upstream ───────────────────────────────────────────────
     // ── Backend cache (`cache_backend`) ─────────────────────────────
     let mut hyper_req = hyper_req;
-    let (cached_response, cache_pending) = match crate::network::backend_cache::begin(
+    let (cached_response, cache_pending) = match backend_cache_begin(
         rule,
         hyper_req.method(),
         hyper_req.headers(),
@@ -498,14 +502,14 @@ pub async fn proxy_with_proxy(
     )
     .await
     {
-        crate::network::backend_cache::Step::Hit(r) => (Some(r), None),
-        crate::network::backend_cache::Step::Fetch(p) => {
+        CacheStep::Hit(r) => (Some(r), None),
+        CacheStep::Fetch(p) => {
             for (name, value) in p.conditional_headers() {
                 hyper_req.headers_mut().insert(name, value);
             }
             (None, Some(p))
         }
-        crate::network::backend_cache::Step::Off => (None, None),
+        CacheStep::Off => (None, None),
     };
 
     let response_result: hyper::Response<ResponseBody> = if let Some(r) = cached_response {

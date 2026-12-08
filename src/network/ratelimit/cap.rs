@@ -7,6 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::network::ipnet::IpNet;
+use crate::network::proxy::guess_content_type;
+
 use super::Limiter;
 
 /// A global ceiling: its counter and the page served to the surplus.
@@ -15,8 +18,8 @@ pub struct Cap {
     pub limiter: Arc<Limiter>,
     pub page: Arc<CapPage>,
     pub rps: u32,
-    filtered: Vec<crate::network::ipnet::IpNet>,
-    nofiltered: Vec<crate::network::ipnet::IpNet>,
+    filtered: Vec<IpNet>,
+    nofiltered: Vec<IpNet>,
     exclude: Vec<regex::Regex>,
 }
 
@@ -40,13 +43,10 @@ impl Cap {
 
 /// An address or a CIDR network (`10.0.0.1`, `192.168.0.0/24`, `::1`,
 /// `fe80::/64`).
-pub fn parse_net(entry: &str) -> Result<crate::network::ipnet::IpNet, String> {
+pub fn parse_net(entry: &str) -> Result<IpNet, String> {
     let e = entry.trim();
-    e.parse::<crate::network::ipnet::IpNet>()
-        .or_else(|_| {
-            e.parse::<std::net::IpAddr>()
-                .map(crate::network::ipnet::IpNet::from)
-        })
+    e.parse::<IpNet>()
+        .or_else(|_| e.parse::<std::net::IpAddr>().map(IpNet::from))
         .map_err(|_| {
             format!(
                 "{entry:?} is not an IP address or a CIDR network (e.g. 192.168.0.0/24, fe80::/64)"
@@ -71,7 +71,7 @@ impl CapPage {
             std::fs::read(&p).map_err(|e| format!("cannot read `static_page` {path}: {e}"))?;
         let mtime = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
         Ok(Self {
-            content_type: crate::network::proxy::guess_content_type(&p).to_string(),
+            content_type: guess_content_type(&p).to_string(),
             path: p,
             cached: Mutex::new((bytes::Bytes::from(body), mtime, Instant::now())),
         })
@@ -102,8 +102,8 @@ pub fn build_cap_with_limiter(
     limiter: Arc<Limiter>,
     page: Arc<CapPage>,
     rps: u32,
-    filtered: Vec<crate::network::ipnet::IpNet>,
-    nofiltered: Vec<crate::network::ipnet::IpNet>,
+    filtered: Vec<IpNet>,
+    nofiltered: Vec<IpNet>,
     exclude: Vec<regex::Regex>,
 ) -> Arc<Cap> {
     Arc::new(Cap {

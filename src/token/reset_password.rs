@@ -8,6 +8,9 @@
 
 use crate::AppState;
 use crate::config::config::{User, resolve_password_override, set_user_password};
+use crate::databases::db::{
+    ensure_schema, load_user_by_username, update_password, with_connection,
+};
 use crate::hyper_web::{
     Error as WebError, FromRequest, HttpRequest, HttpResponse, Responder,
     dev::Payload,
@@ -237,9 +240,9 @@ fn persist_db_password_change(data: &AppState, username: &str, hash: &str) -> Pe
         return PersistOutcome::NoDatabaseConfigured;
     };
 
-    let result = crate::databases::db::with_connection(db_cfg, |conn| {
-        crate::databases::db::ensure_schema(conn)?;
-        crate::databases::db::update_password(conn, username, hash)
+    let result = with_connection(db_cfg, |conn| {
+        ensure_schema(conn)?;
+        update_password(conn, username, hash)
     });
 
     match result {
@@ -248,9 +251,9 @@ fn persist_db_password_change(data: &AppState, username: &str, hash: &str) -> Pe
             // this one specifically goes through with_connection too,
             // reusing the same shared connection rather than opening
             // another one just for this follow-up read.
-            if let Ok(Some(updated_user)) = crate::databases::db::with_connection(db_cfg, |conn| {
-                crate::databases::db::load_user_by_username(conn, username)
-            }) {
+            if let Ok(Some(updated_user)) =
+                with_connection(db_cfg, |conn| load_user_by_username(conn, username))
+            {
                 data.config.upsert_db_user_now(updated_user);
             }
             PersistOutcome::Updated
