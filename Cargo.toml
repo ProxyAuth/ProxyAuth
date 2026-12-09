@@ -87,7 +87,7 @@ blake3 = ">=1.8.7"
 zerocrypt = { version = "0.1.9", features = ["cache", "thread-share-vault"] }
 anyhow = "1.0"
 
-sequoia-openpgp = { version = "2.5", default-features = false, features = ["crypto-openssl"] }
+sequoia-openpgp = { version = "2.6", default-features = false, features = ["crypto-openssl"] }
 
 
 serde_urlencoded = "0.7"
