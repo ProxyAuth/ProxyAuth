@@ -493,6 +493,7 @@ impl Serialize for AppConfig {
             "redirect_protect_refresh_interval_secs",
             &self.redirect_protect_refresh_interval_secs,
         )?;
+        state.serialize_field("geoip", &self.geoip)?;
         state.serialize_field("run_group", &self.run_group)?;
         state.serialize_field("run_user", &self.run_user)?;
         state.serialize_field("smtp", &self.smtp)?;
@@ -719,7 +720,7 @@ pub struct AuthRequest {
 /// local LMDB database at `db_path`. The log format fields `[geo_asn]`,
 /// `[geo_asn_name]`, `[geo_city]`, and `[geo_country]` then resolve
 /// client IPs to their ASN, ASN name, city, and country.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GeoIpConfig {
     /// Master switch. When false (the default), all geo lookups return `"-"`
     /// and no background sync task is started.
