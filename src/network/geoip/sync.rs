@@ -56,8 +56,15 @@ pub fn spawn_sync_task(config: &AppConfig) {
         info!(interval_secs, url, "GeoIP: background sync task started");
 
         let mut last_version: Option<u64> = None;
+        // No global `.timeout()` here: the archive download streams
+        // ~1+ GiB and a total-time budget would abort large/slow
+        // downloads mid-stream (the ipdb server then logs a truncated
+        // stream). Instead: a short connect timeout, and a read timeout
+        // that only fires when the connection goes *silent* — data
+        // flowing keeps the download alive however long it takes.
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(300))
+            .connect_timeout(Duration::from_secs(30))
+            .read_timeout(Duration::from_secs(120))
             .build()
             .expect("reqwest client build failed");
 
