@@ -83,6 +83,15 @@ struct Store {
 
 static STORE: OnceLock<Option<Store>> = OnceLock::new();
 
+/// Returns a clone of the opened environment, so the background sync task
+/// can run import transactions on the SAME env that [`lookup`] reads from.
+/// heed refuses to open the same LMDB path twice ("environment already
+/// open"), so the importer must reuse this handle rather than opening its
+/// own.
+pub fn env_for_import() -> Option<heed::Env> {
+    STORE.get().and_then(|s| s.as_ref()).map(|s| s.env.clone())
+}
+
 /// Small bounded cache of recent GeoIP lookups, keyed by IP.
 ///
 /// Clients repeat IPs constantly (same visitor making many requests);
@@ -104,9 +113,13 @@ fn cache() -> &'static dashmap::DashMap<std::net::IpAddr, std::sync::Arc<GeoInfo
 pub fn init(path: &str) {
     // SAFETY: heed's EnvOpenOptions::open is the documented entry point;
     // the unsafe wrapper only exists because heed exposes raw mmap.
+    // 64 GiB of virtual address space (mmap'd, not preallocated): the
+    // imported database can reach ~1.5 GiB of data.mdb, so 64 MiB would
+    // hit "Map full" on the first write. LMDB reserves address space, not
+    // RAM.
     let env = unsafe {
         heed::EnvOpenOptions::new()
-            .map_size(64 * 1024 * 1024)
+            .map_size(64 * 1024 * 1024 * 1024)
             .max_dbs(8)
             .open(path)
     };

@@ -88,14 +88,19 @@ pub fn import_archive(
     let version = u64::from_le_bytes(buf8);
     tracing::info!(version, "GeoIP: archive header OK");
 
-    // Open (create if missing) the local LMDB environment.
-    // SAFETY: heed's EnvOpenOptions::open is the documented entry point;
-    // the unsafe wrapper only exists because heed exposes raw mmap.
-    let env = unsafe {
-        heed::EnvOpenOptions::new()
-            .map_size(64 * 1024 * 1024)
-            .max_dbs(8)
-            .open(target_path)?
+    // Reuse the environment already opened by `geoip::init` when possible.
+    // heed refuses to open the same LMDB path twice ("environment already
+    // open"), so when the background sync runs while the store is open,
+    // the importer must use that handle. Falls back to opening its own env
+    // when the store is not initialised (e.g. tests, or geoip disabled).
+    let env = match super::env_for_import() {
+        Some(env) => env,
+        None => unsafe {
+            heed::EnvOpenOptions::new()
+                .map_size(64 * 1024 * 1024 * 1024)
+                .max_dbs(8)
+                .open(target_path)?
+        },
     };
 
     let mut plain = ChunkReader::new(reader, &cipher);
@@ -111,7 +116,7 @@ pub fn import_archive(
         let name_len = plain.read_u32()? as usize;
         let name = plain.read_exact(name_len)?;
         let table_name = String::from_utf8_lossy(&name).to_string();
-        let _count = plain.read_u64()?; // always 0 in the export format
+        let declared = plain.read_u64()?; // entry count written by ipdb export
 
         let dbi = env
             .create_database::<heed::types::Bytes, heed::types::Bytes>(&mut txn, Some(&table_name))
@@ -132,6 +137,13 @@ pub fn import_archive(
             dbi.put(&mut txn, k.as_slice(), v.as_slice())
                 .map_err(db_err)?;
             count += 1;
+        }
+        // Guard against truncated archives: the exporter writes the real
+        // entry count, so a mismatch means the download was cut short.
+        if count != declared {
+            return Err(ArchiveError::BadFormat(format!(
+                "table {table_name}: {declared} entries declared but {count} read (truncated archive?)"
+            )));
         }
         tracing::info!(table = %table_name, entries = count, "GeoIP: table imported");
         total_entries += count;
@@ -187,12 +199,29 @@ impl<'a> ChunkReader<'a> {
     }
 
     /// Ensures at least `n` plaintext bytes are buffered.
+    ///
+    /// A chunk holds at most 64 KiB plaintext bytes. If a caller asks for
+    /// more than a full chunk (e.g. a large value spanning several
+    /// chunks), we keep filling until enough bytes are available,
+    /// concatenating the decrypted chunks in order.
     fn ensure(&mut self, n: usize) -> Result<(), ArchiveError> {
+        // Fill chunks until we have at least `n` plaintext bytes buffered.
+        // Each fill() replaces buf with one decrypted chunk; we concatenate
+        // the leftovers in order until the requested amount is available.
         while self.buf.len() - self.pos < n {
             if self.buf.len() == self.pos {
+                // Buffer empty: decrypt the next chunk.
                 self.fill()?;
             } else {
-                return Err(ArchiveError::BadFormat("truncated archive".into()));
+                // Buffer has leftover bytes but not enough: keep them and
+                // decrypt one more chunk, then append.
+                let leftover = self.buf[self.pos..].to_vec();
+                self.buf.clear();
+                self.pos = 0;
+                self.fill()?;
+                let new_chunk = std::mem::take(&mut self.buf);
+                self.buf = [leftover, new_chunk].concat();
+                self.pos = 0;
             }
         }
         Ok(())
