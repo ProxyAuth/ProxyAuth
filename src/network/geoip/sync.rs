@@ -103,16 +103,25 @@ pub fn spawn_sync_task(config: &AppConfig) {
                 Ok(imported_version) => {
                     last_version = Some(imported_version);
                     info!(version = imported_version, "GeoIP: import complete");
+                    // Sleep AFTER the check so the first check runs promptly
+                    // at startup (fresh installs populate their base right
+                    // away), then at the configured interval thereafter.
+                    tokio::time::sleep(Duration::from_secs(interval_secs)).await;
                 }
                 Err(e) => {
-                    error!(error = %e, "GeoIP: download/import failed");
+                    // Retry quickly instead of waiting the full refresh
+                    // interval: failures are often transient (ipdb still
+                    // syncing at boot, server restarting, network blip).
+                    // A fixed short backoff picks the database up soon
+                    // without hammering the server.
+                    error!(
+                        error = %e,
+                        retry_in_secs = RETRY_DELAY_SECS,
+                        "GeoIP: download/import failed"
+                    );
+                    tokio::time::sleep(Duration::from_secs(RETRY_DELAY_SECS)).await;
                 }
             }
-
-            // Sleep AFTER the check so the first check runs promptly at
-            // startup (fresh installs populate their base right away),
-            // then at the configured interval thereafter.
-            tokio::time::sleep(Duration::from_secs(interval_secs)).await;
         }
     });
 }
@@ -143,7 +152,14 @@ async fn fetch_version(client: &reqwest::Client, version_url: &str) -> Result<u6
         .ok_or_else(|| "missing or invalid 'version' field".to_string())
 }
 
+/// Delay between two download attempts after a failure (seconds).
+const RETRY_DELAY_SECS: u64 = 60;
+
 /// Downloads the encrypted archive and imports it into the local LMDB store.
+///
+/// The archive is streamed to a temporary file on disk rather than
+/// buffered in RAM: archives are 1+ GiB and hosts may be memory
+/// constrained. The temp file is removed after import, success or failure.
 async fn download_and_import(
     client: &reqwest::Client,
     archive_url: &str,
@@ -152,7 +168,7 @@ async fn download_and_import(
 ) -> Result<u64, String> {
     let key = archive::parse_key(key_hex).map_err(|e| format!("key parse error: {e}"))?;
 
-    let resp = client
+    let mut resp = client
         .get(archive_url)
         .header("X-Ipdb-Export-Key", key_hex.trim())
         .send()
@@ -167,19 +183,52 @@ async fn download_and_import(
         ));
     }
 
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("body read error: {e}"))?;
+    // Stream the body to a temp file next to the database directory,
+    // chunk by chunk — constant, small memory footprint whatever the
+    // archive size.
+    let tmp_path = format!("{db_path}.download.tmp");
+    {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&tmp_path)
+            .map_err(|e| format!("temp file error: {e}"))?;
+        let mut downloaded: u64 = 0;
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("body read error: {e}"))?
+        {
+            file.write_all(&chunk)
+                .map_err(|e| format!("temp write error: {e}"))?;
+            downloaded += chunk.len() as u64;
+        }
+        file.flush()
+            .map_err(|e| format!("temp flush error: {e}"))?;
+        tracing::debug!(
+            path = %tmp_path,
+            bytes = downloaded,
+            "GeoIP: archive streamed to temp file"
+        );
+    }
 
     // Import in a blocking task to avoid starving the async runtime.
     let db_path_owned = db_path.to_string();
+    let tmp_path_owned = tmp_path.clone();
     let version = tokio::task::spawn_blocking(move || {
-        let mut buf_reader = std::io::BufReader::new(&bytes[..]);
-        archive::import_archive(&key, &db_path_owned, &mut buf_reader)
+        let result = (|| -> Result<u64, archive::ArchiveError> {
+            let file = std::fs::File::open(&tmp_path_owned)
+                .map_err(|e| archive::ArchiveError::BadFormat(format!("temp file error: {e}")))?;
+            let mut buf_reader = std::io::BufReader::new(file);
+            archive::import_archive(&key, &db_path_owned, &mut buf_reader)
+        })();
+        // Le fichier temporaire est supprimé dans tous les cas.
+        let _ = std::fs::remove_file(&tmp_path_owned);
+        result
     })
     .await
-    .map_err(|e| format!("spawn_blocking join error: {e}"))?
+    .map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        format!("spawn_blocking join error: {e}")
+    })?
     .map_err(|e| e.to_string())?;
 
     Ok(version)

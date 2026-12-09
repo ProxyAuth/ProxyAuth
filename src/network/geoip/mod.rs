@@ -111,6 +111,14 @@ fn cache() -> &'static dashmap::DashMap<std::net::IpAddr, std::sync::Arc<GeoInfo
 /// available to [`lookup`]. Called once at startup when the `geoip`
 /// config section is enabled.
 pub fn init(path: &str) {
+    // heed/LMDB refuse to open a path whose directory does not exist
+    // (ENOENT), so create it first — a fresh install points `db_path`
+    // at a directory that is not there yet.
+    if let Err(e) = std::fs::create_dir_all(path) {
+        warn!(path, error = %e, "GeoIP: cannot create local LMDB directory; lookups will render '-'");
+        let _ = STORE.set(None);
+        return;
+    }
     // SAFETY: heed's EnvOpenOptions::open is the documented entry point;
     // the unsafe wrapper only exists because heed exposes raw mmap.
     // 64 GiB of virtual address space (mmap'd, not preallocated): the

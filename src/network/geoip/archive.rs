@@ -95,12 +95,17 @@ pub fn import_archive(
     // when the store is not initialised (e.g. tests, or geoip disabled).
     let env = match super::env_for_import() {
         Some(env) => env,
-        None => unsafe {
-            heed::EnvOpenOptions::new()
-                .map_size(64 * 1024 * 1024 * 1024)
-                .max_dbs(8)
-                .open(target_path)?
-        },
+        None => {
+            // Same as `geoip::init`: heed refuses a path whose directory
+            // does not exist, so create it before opening.
+            std::fs::create_dir_all(target_path)?;
+            unsafe {
+                heed::EnvOpenOptions::new()
+                    .map_size(64 * 1024 * 1024 * 1024)
+                    .max_dbs(8)
+                    .open(target_path)?
+            }
+        }
     };
 
     let mut plain = ChunkReader::new(reader, &cipher);
