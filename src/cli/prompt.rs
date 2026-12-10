@@ -201,6 +201,12 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(2);
                 }
             };
+            // Install the configured custom ranges / reverse-DNS switch so
+            // the lookup can apply them (the CLI resolves PTRs synchronously).
+            crate::network::geoip::set_custom_ranges(
+                &config.geoip.custom_ranges,
+                config.geoip.resolve_hostname,
+            );
             // CLI flag wins over the configured geoip.lookup_max_sources.
             let limit = max_sources.unwrap_or(config.geoip.lookup_max_sources);
             match crate::network::geoip::full::lookup_json(&config.geoip.db_path, addr, limit) {

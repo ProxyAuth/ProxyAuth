@@ -39,8 +39,13 @@ pub mod archive;
 pub mod full;
 pub mod sync;
 
+use crate::config::config::CustomGeoRange;
+use crate::network::ipnet::IpNet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::mpsc;
 
 use tracing::{info, warn};
 
@@ -57,6 +62,10 @@ pub struct GeoInfo {
     pub city: String,
     /// Country code, e.g. `FR`.
     pub country: String,
+    /// Hostname resolved through reverse DNS (PTR) when
+    /// `geoip.resolve_hostname` is on (or a custom range enables it).
+    /// Rendered by the `[geoip_hostname]` log field; `"-"` otherwise.
+    pub hostname: String,
 }
 
 impl GeoInfo {
@@ -67,6 +76,7 @@ impl GeoInfo {
             asn_name: "-".into(),
             city: "-".into(),
             country: "-".into(),
+            hostname: "-".into(),
         }
     }
 }
@@ -155,6 +165,290 @@ pub fn refresh_geo_sources() {
     sort_geo_sources(&mut list);
     if let Ok(mut current) = s.geo_sources.write() {
         *current = list;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Custom internal ranges, private-address filtering, reverse DNS
+// ---------------------------------------------------------------------------
+
+/// One parsed `geoip.custom_ranges` entry.
+#[derive(Debug, Clone)]
+pub struct CustomEntry {
+    /// The configured CIDR.
+    pub net: IpNet,
+    /// Static display name (organization column of the access log).
+    pub name: Option<String>,
+    /// Optional location overrides.
+    pub city: Option<String>,
+    pub country: Option<String>,
+    pub region: Option<String>,
+    /// Resolve the hostname (PTR) for addresses in this range.
+    pub resolve_hostname: bool,
+}
+
+impl CustomEntry {
+    /// The log-facing GeoInfo for this range: no ASN, the configured static
+    /// name, the configured location, and the PTR hostname (when the range
+    /// enables `resolve_hostname`) in its own field.
+    fn to_geo_info(&self, hostname: Option<String>) -> GeoInfo {
+        let name = self.name.clone().filter(|s| !s.is_empty());
+        GeoInfo {
+            asn: "-".into(),
+            asn_name: name.unwrap_or_else(|| "-".into()),
+            city: self
+                .city
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "-".into()),
+            country: self
+                .country
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "-".into()),
+            hostname: hostname
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "-".into()),
+        }
+    }
+}
+
+/// Configured custom ranges (installed once at startup by
+/// [`set_custom_ranges`]).
+static CUSTOM_RANGES: std::sync::RwLock<Vec<CustomEntry>> = std::sync::RwLock::new(Vec::new());
+
+/// Global reverse-DNS switch (`geoip.resolve_hostname`).
+static RESOLVE_HOSTNAME: AtomicBool = AtomicBool::new(false);
+
+/// Cache of resolved hostnames: IP -> PTR name. Internal addresses are
+/// stable, so entries live for the process lifetime.
+static PTR_CACHE: OnceLock<std::sync::RwLock<HashMap<IpAddr, String>>> = OnceLock::new();
+
+/// Queue feeding the background resolver worker.
+static PTR_QUEUE: OnceLock<mpsc::Sender<IpAddr>> = OnceLock::new();
+
+/// IPs whose PTR resolution is already in flight (dedup).
+static PTR_PENDING: OnceLock<std::sync::RwLock<HashSet<IpAddr>>> = OnceLock::new();
+
+/// Installs the configured custom ranges and the global reverse-DNS switch.
+/// Called once at startup (and by the `proxyauth lookup` CLI). Invalid CIDRs
+/// are skipped with a warning.
+pub fn set_custom_ranges(map: &BTreeMap<String, CustomGeoRange>, resolve_hostname: bool) {
+    let mut entries = Vec::new();
+    for (cidr, value) in map {
+        match cidr.parse::<IpNet>() {
+            Ok(net) => {
+                let (name, city, country, region, resolve) = match value {
+                    CustomGeoRange::Name(n) => (Some(n.clone()), None, None, None, false),
+                    CustomGeoRange::Full {
+                        name,
+                        city,
+                        country,
+                        region,
+                        resolve_hostname,
+                    } => (
+                        name.clone(),
+                        city.clone(),
+                        country.clone(),
+                        region.clone(),
+                        *resolve_hostname,
+                    ),
+                };
+                entries.push(CustomEntry {
+                    net,
+                    name,
+                    city,
+                    country,
+                    region,
+                    resolve_hostname: resolve,
+                });
+            }
+            Err(e) => warn!(cidr, error = %e, "GeoIP: custom_ranges entry ignored (invalid CIDR)"),
+        }
+    }
+    RESOLVE_HOSTNAME.store(resolve_hostname, Ordering::Relaxed);
+    if let Ok(mut current) = CUSTOM_RANGES.write() {
+        *current = entries;
+    }
+}
+
+/// Returns the custom range containing `ip`, if any (first match in
+/// config order — the `BTreeMap` iterates keys alphabetically).
+pub fn custom_range_match(ip: IpAddr) -> Option<CustomEntry> {
+    let ranges = CUSTOM_RANGES.read().ok()?;
+    ranges.iter().find(|e| e.net.contains(&ip)).cloned()
+}
+
+/// True for addresses that must never resolve to internet data: private
+/// (RFC1918 / ULA / CGNAT …), loopback, link-local, multicast, unspecified
+/// and broadcast.
+pub fn is_local_or_private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => {
+            a.is_private()
+                || a.is_loopback()
+                || a.is_link_local()
+                || a.is_multicast()
+                || a.is_unspecified()
+                || a.is_broadcast()
+        }
+        IpAddr::V6(a) => {
+            let value = u128::from(a);
+            a.is_loopback()
+                || a.is_multicast()
+                || a.is_unspecified()
+                || (value >> 120) & 0xFE == 0xFC // fc00::/7 unique-local
+                || value >> 112 == 0xFE80 // fe80::/10 link-local
+        }
+    }
+}
+
+/// The global `geoip.resolve_hostname` switch.
+pub fn resolve_hostname_enabled() -> bool {
+    RESOLVE_HOSTNAME.load(Ordering::Relaxed)
+}
+
+fn ptr_cache() -> &'static std::sync::RwLock<HashMap<IpAddr, String>> {
+    PTR_CACHE.get_or_init(|| std::sync::RwLock::new(HashMap::new()))
+}
+
+fn ptr_pending() -> &'static std::sync::RwLock<HashSet<IpAddr>> {
+    PTR_PENDING.get_or_init(|| std::sync::RwLock::new(HashSet::new()))
+}
+
+/// Returns the cached PTR hostname for `ip`, if already resolved.
+fn cached_hostname(ip: &IpAddr) -> Option<String> {
+    ptr_cache().read().ok()?.get(ip).cloned()
+}
+
+/// Queues `ip` for background PTR resolution (non-blocking; the request is
+/// dropped when the queue is full — the IP is then retried on a later
+/// lookup since it is not cached yet).
+fn enqueue_hostname(ip: IpAddr) {
+    if cached_hostname(&ip).is_some() {
+        return;
+    }
+    let Some(tx) = PTR_QUEUE.get() else { return };
+    // Dedup: skip when this IP is already being resolved.
+    let inserted = ptr_pending()
+        .write()
+        .map(|mut p| p.insert(ip))
+        .unwrap_or(false);
+    if !inserted {
+        return;
+    }
+    if tx.try_send(ip).is_err() {
+        // Queue full — forget the IP so a later lookup can retry it.
+        if let Ok(mut p) = ptr_pending().write() {
+            p.remove(&ip);
+        }
+    }
+}
+
+/// Blocking reverse DNS (PTR) lookup — used by the `proxyauth lookup` CLI,
+/// where a short block is acceptable. The server path never blocks: it uses
+/// [`spawn_hostname_resolver`] + the cache.
+pub fn resolve_hostname_sync(ip: &IpAddr) -> Option<String> {
+    reverse_dns(ip)
+}
+
+/// Spawns the background PTR resolver worker (idles on an empty queue).
+/// Safe to call multiple times; only the first call spawns anything. No-op
+/// outside a tokio runtime context.
+pub fn spawn_hostname_resolver() {
+    if PTR_QUEUE.get().is_some() {
+        return;
+    }
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let (tx, rx) = mpsc::channel::<IpAddr>(1024);
+    if PTR_QUEUE.set(tx).is_err() {
+        return;
+    }
+    handle.spawn(hostname_resolver_worker(rx));
+}
+
+async fn hostname_resolver_worker(mut rx: mpsc::Receiver<IpAddr>) {
+    while let Some(ip) = rx.recv().await {
+        if cached_hostname(&ip).is_some() {
+            if let Ok(mut p) = ptr_pending().write() {
+                p.remove(&ip);
+            }
+            continue;
+        }
+        let resolved = tokio::task::spawn_blocking(move || reverse_dns(&ip))
+            .await
+            .ok()
+            .flatten();
+        if let Ok(mut p) = ptr_pending().write() {
+            p.remove(&ip);
+        }
+        if let Some(name) = resolved
+            && let Ok(mut cache) = ptr_cache().write()
+        {
+            cache.insert(ip, name);
+        }
+    }
+}
+
+/// Reverse DNS (PTR) via `getnameinfo`, with `NI_NAMEREQD` so addresses
+/// without a PTR record fail instead of rendering as a numeric string.
+fn reverse_dns(ip: &IpAddr) -> Option<String> {
+    const BUF_LEN: usize = 256;
+    let mut buf = [0 as std::ffi::c_char; BUF_LEN];
+    let rc = unsafe {
+        match ip {
+            IpAddr::V4(v4) => {
+                let sa = libc::sockaddr_in {
+                    sin_family: libc::AF_INET as libc::sa_family_t,
+                    sin_port: 0,
+                    sin_addr: libc::in_addr {
+                        s_addr: u32::from(*v4).to_be(),
+                    },
+                    sin_zero: [0; 8],
+                };
+                libc::getnameinfo(
+                    &sa as *const libc::sockaddr_in as *const libc::sockaddr,
+                    std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+                    buf.as_mut_ptr(),
+                    BUF_LEN as libc::socklen_t,
+                    std::ptr::null_mut(),
+                    0,
+                    libc::NI_NAMEREQD,
+                )
+            }
+            IpAddr::V6(v6) => {
+                let sa = libc::sockaddr_in6 {
+                    sin6_family: libc::AF_INET6 as libc::sa_family_t,
+                    sin6_port: 0,
+                    sin6_addr: libc::in6_addr {
+                        s6_addr: v6.octets(),
+                    },
+                    sin6_flowinfo: 0,
+                    sin6_scope_id: 0,
+                };
+                libc::getnameinfo(
+                    &sa as *const libc::sockaddr_in6 as *const libc::sockaddr,
+                    std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
+                    buf.as_mut_ptr(),
+                    BUF_LEN as libc::socklen_t,
+                    std::ptr::null_mut(),
+                    0,
+                    libc::NI_NAMEREQD,
+                )
+            }
+        }
+    };
+    if rc != 0 {
+        return None;
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_string_lossy();
+    let name = name.trim();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
     }
 }
 
@@ -298,10 +592,13 @@ pub fn lookup(ip: IpAddr) -> std::sync::Arc<GeoInfo> {
         return std::sync::Arc::clone(&cached);
     }
 
-    let Some(s) = store() else {
-        return std::sync::Arc::new(GeoInfo::unknown());
-    };
-    let info = lookup_in(s, ip);
+    let (info, cacheable) = resolve_info(ip);
+
+    // Results still waiting on a background PTR resolution are not cached,
+    // so the resolved hostname shows up on the next lookup.
+    if !cacheable {
+        return std::sync::Arc::new(info);
+    }
 
     // Populate the cache (bounded: clear when full).
     let entry = std::sync::Arc::new(info);
@@ -311,6 +608,52 @@ pub fn lookup(ip: IpAddr) -> std::sync::Arc<GeoInfo> {
     cache().insert(ip, std::sync::Arc::clone(&entry));
 
     entry
+}
+
+/// Resolves one IP: custom ranges first, then the private-address filter,
+/// then the GeoIP database. The second tuple element tells whether the
+/// result may be cached (false while a PTR resolution is in flight).
+fn resolve_info(ip: IpAddr) -> (GeoInfo, bool) {
+    // Custom internal ranges win over the database and the private filter.
+    if let Some(entry) = custom_range_match(ip) {
+        if entry.resolve_hostname {
+            if let Some(hostname) = cached_hostname(&ip) {
+                return (entry.to_geo_info(Some(hostname)), true);
+            }
+            enqueue_hostname(ip);
+            return (entry.to_geo_info(None), false);
+        }
+        return (entry.to_geo_info(None), true);
+    }
+
+    // Private/local addresses never resolve to internet data — unless the
+    // global reverse-DNS switch names them from their PTR record.
+    if is_local_or_private(ip) {
+        if resolve_hostname_enabled() {
+            if let Some(hostname) = cached_hostname(&ip) {
+                return (hostname_geo_info(&hostname), true);
+            }
+            enqueue_hostname(ip);
+            return (GeoInfo::unknown(), false);
+        }
+        return (GeoInfo::unknown(), true);
+    }
+
+    let Some(s) = store() else {
+        return (GeoInfo::unknown(), true);
+    };
+    (lookup_in(s, ip), true)
+}
+
+/// GeoInfo for a bare PTR hostname (no ASN, no static name, no location).
+fn hostname_geo_info(hostname: &str) -> GeoInfo {
+    GeoInfo {
+        asn: "-".into(),
+        asn_name: "-".into(),
+        city: "-".into(),
+        country: "-".into(),
+        hostname: hostname.to_string(),
+    }
 }
 
 /// Same as [`lookup`] but against an explicit store — used by tests
@@ -382,6 +725,7 @@ fn lookup_in(s: &Store, ip: IpAddr) -> GeoInfo {
         },
         city: city.unwrap_or_else(|| "-".to_string()),
         country: country.unwrap_or_else(|| "-".to_string()),
+        hostname: "-".to_string(),
     }
 }
 

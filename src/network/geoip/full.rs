@@ -57,6 +57,28 @@ struct MergedLocation {
 /// JSON record (pretty-printed by the caller). `max_sources` truncates the
 /// per-record `sources` list (0 = no limit); `seen_by` stays the real total.
 pub fn lookup_json(db_path: &str, ip: IpAddr, max_sources: usize) -> Result<Value, String> {
+    // Custom internal ranges take precedence over the database. The CLI
+    // resolves PTRs synchronously — a short block is acceptable here.
+    if let Some(entry) = super::custom_range_match(ip) {
+        let hostname = if entry.resolve_hostname {
+            super::resolve_hostname_sync(&ip)
+        } else {
+            None
+        };
+        return Ok(custom_range_json(ip, &entry, hostname.as_deref()));
+    }
+
+    // Private/local addresses never resolve to internet data — unless the
+    // global reverse-DNS switch names them from their PTR record.
+    if super::is_local_or_private(ip) {
+        let hostname = if super::resolve_hostname_enabled() {
+            super::resolve_hostname_sync(&ip)
+        } else {
+            None
+        };
+        return Ok(private_ip_json(ip, hostname.as_deref()));
+    }
+
     if !std::path::Path::new(db_path).exists() {
         return Err(format!(
             "GeoIP database not found at {db_path} — enable the geoip section or wait for the first archive import"
@@ -351,6 +373,67 @@ pub fn lookup_json(db_path: &str, ip: IpAddr, max_sources: usize) -> Result<Valu
         out.insert("custom".into(), section);
     }
     Ok(Value::Object(out))
+}
+
+/// JSON for an IP covered by a configured custom range.
+fn custom_range_json(ip: IpAddr, entry: &super::CustomEntry, hostname: Option<&str>) -> Value {
+    let name = hostname.or(entry.name.as_deref()).filter(|s| !s.is_empty());
+    let mut summary = Map::new();
+    if let Some(name) = name {
+        summary.insert("as_name".into(), Value::String(name.to_string()));
+    }
+    if let Some(city) = entry.city.as_deref().filter(|s| !s.is_empty()) {
+        summary.insert("city".into(), Value::String(city.to_string()));
+    }
+    if let Some(country) = entry.country.as_deref().filter(|s| !s.is_empty()) {
+        summary.insert("country".into(), Value::String(country.to_string()));
+    }
+
+    let mut range = Map::new();
+    range.insert("prefix".into(), Value::String(entry.net.to_string_cidr()));
+    if let Some(name) = name {
+        range.insert("name".into(), Value::String(name.to_string()));
+    }
+    if let Some(city) = entry.city.as_deref().filter(|s| !s.is_empty()) {
+        range.insert("city".into(), Value::String(city.to_string()));
+    }
+    if let Some(country) = entry.country.as_deref().filter(|s| !s.is_empty()) {
+        range.insert("country".into(), Value::String(country.to_string()));
+    }
+    if let Some(region) = entry.region.as_deref().filter(|s| !s.is_empty()) {
+        range.insert("region".into(), Value::String(region.to_string()));
+    }
+    range.insert(
+        "resolve_hostname".into(),
+        Value::Bool(entry.resolve_hostname),
+    );
+
+    let mut out = Map::new();
+    out.insert("ip".into(), Value::String(ip.to_string()));
+    out.insert("matched".into(), Value::Bool(!summary.is_empty()));
+    out.insert("source".into(), Value::String("custom_range".into()));
+    out.insert("summary".into(), Value::Object(summary));
+    out.insert("custom_range".into(), Value::Object(range));
+    Value::Object(out)
+}
+
+/// JSON for a private/local address: no internet data by design. A PTR
+/// hostname (when `geoip.resolve_hostname` is on) is the only thing that
+/// may be reported.
+fn private_ip_json(ip: IpAddr, hostname: Option<&str>) -> Value {
+    let mut summary = Map::new();
+    if let Some(hostname) = hostname {
+        summary.insert("as_name".into(), Value::String(hostname.to_string()));
+    }
+    let mut out = Map::new();
+    out.insert("ip".into(), Value::String(ip.to_string()));
+    out.insert("matched".into(), Value::Bool(hostname.is_some()));
+    out.insert("private".into(), Value::Bool(true));
+    if hostname.is_some() {
+        out.insert("source".into(), Value::String("hostname".into()));
+    }
+    out.insert("summary".into(), Value::Object(summary));
+    Value::Object(out)
 }
 
 /// Copies `from_key` of `source` into `target` under `to_key`, only when

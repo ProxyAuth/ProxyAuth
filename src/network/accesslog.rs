@@ -194,6 +194,7 @@ pub enum Field {
     GeoAsnName,
     GeoCity,
     GeoCountry,
+    GeoHostname,
 }
 
 impl Field {
@@ -224,6 +225,7 @@ impl Field {
             "geo_asn_name" | "geo-asn-name" => Field::GeoAsnName,
             "geo_city" | "geo-city" => Field::GeoCity,
             "geo_country" | "geo-country" => Field::GeoCountry,
+            "geoip_hostname" | "geoip-hostname" => Field::GeoHostname,
             _ => return None,
         })
     }
@@ -629,9 +631,11 @@ pub fn init(config: &AppConfig) {
                 Field::Host => req.host = true,
                 Field::CpuUsage => req.cpu_usage = true,
                 Field::MemoryUsage => req.memory_usage = true,
-                Field::GeoAsn | Field::GeoAsnName | Field::GeoCity | Field::GeoCountry => {
-                    req.geo = true
-                }
+                Field::GeoAsn
+                | Field::GeoAsnName
+                | Field::GeoCity
+                | Field::GeoCountry
+                | Field::GeoHostname => req.geo = true,
                 _ => {}
             }
         }
@@ -658,6 +662,11 @@ pub fn init(config: &AppConfig) {
         let interval = config.logging.resource_sample_interval_secs.max(1);
         tokio::spawn(resource_sampler(interval));
     }
+
+    // Custom internal range names and reverse-DNS naming work with or
+    // without the GeoIP database — install them unconditionally.
+    super::geoip::set_custom_ranges(&config.geoip.custom_ranges, config.geoip.resolve_hostname);
+    super::geoip::spawn_hostname_resolver();
 
     // Initialize the GeoIP module if enabled.
     if config.geoip.enabled {
@@ -984,6 +993,7 @@ fn emit(
                 Field::GeoAsnName => line.push_str(&geo.asn_name),
                 Field::GeoCity => line.push_str(&geo.city),
                 Field::GeoCountry => line.push_str(&geo.country),
+                Field::GeoHostname => line.push_str(&geo.hostname),
             },
         }
     }
