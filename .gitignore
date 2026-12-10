@@ -4,6 +4,7 @@ tarpaulin-report.html
 docker-compose.yml
 /config
 /coverage
+/data
 /.cargo/*
 .cargo/config.toml
 !/.cargo/audit.toml
