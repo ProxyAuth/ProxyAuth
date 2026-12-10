@@ -71,7 +71,8 @@ pub fn spawn_sync_task(config: &AppConfig) {
         loop {
             // Check the remote version.
             let version_url_ref = version_url.as_deref().unwrap_or("/");
-            let (remote_version, remote_ready) = match fetch_version(&client, version_url_ref).await {
+            let (remote_version, remote_ready) = match fetch_version(&client, version_url_ref).await
+            {
                 Ok(v) => v,
                 Err(e) => {
                     error!(error = %e, "GeoIP: version check failed");
@@ -151,10 +152,7 @@ pub fn spawn_sync_task(config: &AppConfig) {
 /// Returns `(version, ready)`. `ready` defaults to `version > 0` when the
 /// server doesn't report the field (older ipdb), keeping backward
 /// compatibility.
-async fn fetch_version(
-    client: &reqwest::Client,
-    version_url: &str,
-) -> Result<(u64, bool), String> {
+async fn fetch_version(client: &reqwest::Client, version_url: &str) -> Result<(u64, bool), String> {
     let resp = client
         .get(version_url)
         .send()
@@ -226,8 +224,8 @@ async fn download_and_import(
     let tmp_path = format!("{db_path}.download.tmp");
     {
         use std::io::Write;
-        let mut file = std::fs::File::create(&tmp_path)
-            .map_err(|e| format!("temp file error: {e}"))?;
+        let mut file =
+            std::fs::File::create(&tmp_path).map_err(|e| format!("temp file error: {e}"))?;
         let started = std::time::Instant::now();
         let mut last_report = std::time::Instant::now();
         let mut downloaded: u64 = 0;
@@ -255,8 +253,7 @@ async fn download_and_import(
                 last_report = std::time::Instant::now();
             }
         }
-        file.flush()
-            .map_err(|e| format!("temp flush error: {e}"))?;
+        file.flush().map_err(|e| format!("temp flush error: {e}"))?;
         let secs = started.elapsed().as_secs_f64().max(0.001);
         let mib = downloaded as f64 / 1_048_576.0;
         info!(

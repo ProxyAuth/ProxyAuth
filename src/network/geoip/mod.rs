@@ -420,11 +420,7 @@ fn lookup_asn_name(
 /// `get_lower_than_or_equal_to` probe per source. Returns the first
 /// country and the first city found — sources are priority-ordered, so the
 /// most authoritative source wins.
-fn geo_range_lookup(
-    s: &Store,
-    rtxn: &heed::RoTxn,
-    ip: IpAddr,
-) -> (Option<String>, Option<String>) {
+fn geo_range_lookup(s: &Store, rtxn: &heed::RoTxn, ip: IpAddr) -> (Option<String>, Option<String>) {
     let (Some(ranges), Some(locations)) = (&s.geo_ranges, &s.geo_locations) else {
         return (None, None);
     };

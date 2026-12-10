@@ -78,7 +78,13 @@ pub fn lookup_json(db_path: &str, ip: IpAddr, max_sources: usize) -> Result<Valu
     // reading an environment another process wrote to).
     {
         let rtxn = env.read_txn().map_err(|e| format!("read txn: {e}"))?;
-        for name in ["prefixes_v2", "asns", "sources", "geo_ranges", "geo_locations"] {
+        for name in [
+            "prefixes_v2",
+            "asns",
+            "sources",
+            "geo_ranges",
+            "geo_locations",
+        ] {
             env.open_database::<heed::types::Bytes, heed::types::Bytes>(&rtxn, Some(name))
                 .map_err(|e| format!("table '{name}': {e}"))?
                 .ok_or_else(|| {
@@ -115,7 +121,9 @@ pub fn lookup_json(db_path: &str, ip: IpAddr, max_sources: usize) -> Result<Valu
     if let Ok(iter) = sources_db.iter(&rtxn) {
         for item in iter {
             let Ok((_, value)) = item else { continue };
-            let Ok(info) = serde_json::from_slice::<Value>(value) else { continue };
+            let Ok(info) = serde_json::from_slice::<Value>(value) else {
+                continue;
+            };
             let Some(id) = info.get("id").and_then(Value::as_u64).map(|v| v as u16) else {
                 continue;
             };
@@ -130,7 +138,12 @@ pub fn lookup_json(db_path: &str, ip: IpAddr, max_sources: usize) -> Result<Valu
     }
 
     // GeoIP consensus priority: range sources in GEO_SOURCE_PRIORITY order.
-    let rank = |name: &str| GEO_SOURCE_PRIORITY.iter().position(|p| *p == name).unwrap_or(usize::MAX);
+    let rank = |name: &str| {
+        GEO_SOURCE_PRIORITY
+            .iter()
+            .position(|p| *p == name)
+            .unwrap_or(usize::MAX)
+    };
     let mut priority: Vec<String> = registry
         .values()
         .filter(|(_, is_range)| *is_range)
@@ -149,9 +162,15 @@ pub fn lookup_json(db_path: &str, ip: IpAddr, max_sources: usize) -> Result<Valu
 
     // prefixes_v2: probe every prefix length from most specific down.
     for key in candidate_keys(ip) {
-        let Ok(Some(raw)) = prefixes.get(&rtxn, &key) else { continue };
-        let Ok(records) = serde_json::from_slice::<Vec<Value>>(raw) else { continue };
-        let Some((cidr, prefix_len, broad)) = decode_key(&key) else { continue };
+        let Ok(Some(raw)) = prefixes.get(&rtxn, &key) else {
+            continue;
+        };
+        let Ok(records) = serde_json::from_slice::<Vec<Value>>(raw) else {
+            continue;
+        };
+        let Some((cidr, prefix_len, broad)) = decode_key(&key) else {
+            continue;
+        };
         for (slot, kind) in [
             (&mut routing, "bgp"),
             (&mut registration, "rir"),
@@ -176,12 +195,17 @@ pub fn lookup_json(db_path: &str, ip: IpAddr, max_sources: usize) -> Result<Valu
         }
         // Legacy Geo records stored by prefix (pre range-storage): one
         // answer per source that saw the record.
-        for record in records.iter().filter(|r| r.get("kind").and_then(Value::as_str) == Some("geo")) {
+        for record in records
+            .iter()
+            .filter(|r| r.get("kind").and_then(Value::as_str) == Some("geo"))
+        {
             let Some(ids) = record.get("sources").and_then(Value::as_array) else {
                 continue;
             };
             for id in ids.iter().filter_map(Value::as_u64) {
-                let Some((name, _)) = registry.get(&(id as u16)) else { continue };
+                let Some((name, _)) = registry.get(&(id as u16)) else {
+                    continue;
+                };
                 geo_answers.push(GeoAnswer {
                     source: name.clone(),
                     range: cidr.clone(),
@@ -190,7 +214,10 @@ pub fn lookup_json(db_path: &str, ip: IpAddr, max_sources: usize) -> Result<Valu
                     city: opt_str(record, "city"),
                     latitude: record.get("latitude").and_then(Value::as_f64),
                     longitude: record.get("longitude").and_then(Value::as_f64),
-                    accuracy_radius_km: record.get("accuracy_radius").and_then(Value::as_u64).map(|v| v as u32),
+                    accuracy_radius_km: record
+                        .get("accuracy_radius")
+                        .and_then(Value::as_u64)
+                        .map(|v| v as u32),
                 });
             }
         }
@@ -231,7 +258,12 @@ pub fn lookup_json(db_path: &str, ip: IpAddr, max_sources: usize) -> Result<Valu
         insert_if_present(&mut summary, "asn", top, "origin_asn");
         insert_if_present(&mut summary, "as_name", top, "as_name");
         insert_if_present(&mut summary, "organization", top, "organization");
-        insert_if_present(&mut summary, "organization_country", top, "organization_country");
+        insert_if_present(
+            &mut summary,
+            "organization_country",
+            top,
+            "organization_country",
+        );
     }
     if let Some(top) = registration
         .as_ref()
@@ -301,7 +333,10 @@ pub fn lookup_json(db_path: &str, ip: IpAddr, max_sources: usize) -> Result<Valu
 
     let mut out = Map::new();
     out.insert("ip".into(), Value::String(ip.to_string()));
-    out.insert("matched".into(), Value::Bool(network.is_some() || matched_geo));
+    out.insert(
+        "matched".into(),
+        Value::Bool(network.is_some() || matched_geo),
+    );
     out.insert("summary".into(), Value::Object(summary));
     if let Some((section, _)) = routing {
         out.insert("routing".into(), section);
@@ -329,7 +364,12 @@ fn copy_into(target: &mut Map<String, Value>, source: &Value, from_key: &str, to
 }
 
 /// Same, but `source` is any Value and the field must exist non-null.
-fn insert_if_present(target: &mut Map<String, Value>, to_key: &str, source: &Value, from_key: &str) {
+fn insert_if_present(
+    target: &mut Map<String, Value>,
+    to_key: &str,
+    source: &Value,
+    from_key: &str,
+) {
     if let Some(v) = source.get(from_key)
         && !v.is_null()
     {
@@ -420,7 +460,11 @@ fn record_view(
     // seen_by keeps the real total; only the list is shortened.
     let seen_by = names.len();
     let shown: Vec<Value> = {
-        let list: &[String] = if max_sources > 0 { &names[..max_sources.min(names.len())] } else { &names };
+        let list: &[String] = if max_sources > 0 {
+            &names[..max_sources.min(names.len())]
+        } else {
+            &names
+        };
         list.iter().map(|s| Value::String(s.clone())).collect()
     };
 
@@ -459,7 +503,13 @@ fn record_view(
     ] {
         insert_if_present(&mut out, key, record, key);
     }
-    for flag in ["is_vpn", "is_proxy", "is_tor", "is_datacenter", "is_anycast"] {
+    for flag in [
+        "is_vpn",
+        "is_proxy",
+        "is_tor",
+        "is_datacenter",
+        "is_anycast",
+    ] {
         if record.get(flag).and_then(Value::as_bool) == Some(true) {
             out.insert(flag.into(), Value::Bool(true));
         }
@@ -531,8 +581,14 @@ fn geo_range_answer(
     let location: Value = serde_json::from_slice(raw).ok()?;
     let to_ip = |b: &[u8]| -> String {
         match family {
-            4 => <[u8; 4]>::try_from(b).map(Ipv4Addr::from).map(|a| a.to_string()).unwrap_or_default(),
-            _ => <[u8; 16]>::try_from(b).map(Ipv6Addr::from).map(|a| a.to_string()).unwrap_or_default(),
+            4 => <[u8; 4]>::try_from(b)
+                .map(Ipv4Addr::from)
+                .map(|a| a.to_string())
+                .unwrap_or_default(),
+            _ => <[u8; 16]>::try_from(b)
+                .map(Ipv6Addr::from)
+                .map(|a| a.to_string())
+                .unwrap_or_default(),
         }
     };
     Some(GeoAnswer {
@@ -543,7 +599,10 @@ fn geo_range_answer(
         city: opt_str(&location, "city"),
         latitude: location.get("latitude").and_then(Value::as_f64),
         longitude: location.get("longitude").and_then(Value::as_f64),
-        accuracy_radius_km: location.get("accuracy_radius").and_then(Value::as_u64).map(|v| v as u32),
+        accuracy_radius_km: location
+            .get("accuracy_radius")
+            .and_then(Value::as_u64)
+            .map(|v| v as u32),
     })
 }
 
@@ -555,7 +614,11 @@ fn candidate_keys(ip: IpAddr) -> Vec<Vec<u8>> {
         IpAddr::V4(addr) => {
             let value = u32::from(addr);
             for prefix in (0..=32_u8).rev() {
-                let mask = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix) };
+                let mask = if prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - prefix)
+                };
                 let network = Ipv4Addr::from(value & mask);
                 let mut key = Vec::with_capacity(6);
                 key.push(4);
@@ -567,7 +630,11 @@ fn candidate_keys(ip: IpAddr) -> Vec<Vec<u8>> {
         IpAddr::V6(addr) => {
             let value = u128::from(addr);
             for prefix in (0..=128_u8).rev() {
-                let mask = if prefix == 0 { 0 } else { u128::MAX << (128 - prefix) };
+                let mask = if prefix == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - prefix)
+                };
                 let network = Ipv6Addr::from(value & mask);
                 let mut key = Vec::with_capacity(18);
                 key.push(6);
@@ -640,8 +707,14 @@ fn fold_city(name: &str) -> String {
 const SAME_PLACE_KM: f64 = 40.0;
 
 fn haversine_km(a: (f64, f64), b: (f64, f64)) -> f64 {
-    let (lat1, lon1, lat2, lon2) = (a.0.to_radians(), a.1.to_radians(), b.0.to_radians(), b.1.to_radians());
-    let h = ((lat2 - lat1) / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * ((lon2 - lon1) / 2.0).sin().powi(2);
+    let (lat1, lon1, lat2, lon2) = (
+        a.0.to_radians(),
+        a.1.to_radians(),
+        b.0.to_radians(),
+        b.1.to_radians(),
+    );
+    let h = ((lat2 - lat1) / 2.0).sin().powi(2)
+        + lat1.cos() * lat2.cos() * ((lon2 - lon1) / 2.0).sin().powi(2);
     2.0 * 6371.0 * h.sqrt().asin()
 }
 
@@ -656,13 +729,18 @@ fn same_place(a: &MergedLocation, b: &GeoAnswer) -> bool {
         return true;
     }
     match (a.latitude, a.longitude, b.latitude, b.longitude) {
-        (Some(la), Some(lo), Some(lb), Some(lob)) => haversine_km((la, lo), (lb, lob)) <= SAME_PLACE_KM,
+        (Some(la), Some(lo), Some(lb), Some(lob)) => {
+            haversine_km((la, lo), (lb, lob)) <= SAME_PLACE_KM
+        }
         _ => false,
     }
 }
 
 fn rank(source: &str, priority: &[String]) -> usize {
-    priority.iter().position(|p| p == source).unwrap_or(usize::MAX)
+    priority
+        .iter()
+        .position(|p| p == source)
+        .unwrap_or(usize::MAX)
 }
 
 fn answer_to_json(a: &GeoAnswer) -> Value {
@@ -670,8 +748,14 @@ fn answer_to_json(a: &GeoAnswer) -> Value {
     out.insert("source".into(), Value::String(a.source.clone()));
     out.insert("range".into(), Value::String(a.range.clone()));
     for (key, value) in [
-        ("country", a.country.as_ref().map(|v| Value::String(v.clone()))),
-        ("region", a.region.as_ref().map(|v| Value::String(v.clone()))),
+        (
+            "country",
+            a.country.as_ref().map(|v| Value::String(v.clone())),
+        ),
+        (
+            "region",
+            a.region.as_ref().map(|v| Value::String(v.clone())),
+        ),
         ("city", a.city.as_ref().map(|v| Value::String(v.clone()))),
         ("latitude", a.latitude.map(Value::from)),
         ("longitude", a.longitude.map(Value::from)),
@@ -713,7 +797,12 @@ fn merged_to_json(m: &MergedLocation) -> Value {
     if !m.country_sources.is_empty() {
         out.insert(
             "country_sources".into(),
-            Value::Array(m.country_sources.iter().map(|s| Value::String(s.clone())).collect()),
+            Value::Array(
+                m.country_sources
+                    .iter()
+                    .map(|s| Value::String(s.clone()))
+                    .collect(),
+            ),
         );
     }
     Value::Object(out)
@@ -725,7 +814,10 @@ fn merge(answers: &[GeoAnswer], winner: Option<&str>, priority: &[String]) -> Ve
     // Only a city constitutes a place; a source without a city gives country only.
     let has_place = |a: &GeoAnswer| a.city.is_some();
     for a in answers.iter().filter(|a| has_place(a)) {
-        if let Some(g) = groups.iter_mut().find(|g| g.city.is_some() && same_place(g, a)) {
+        if let Some(g) = groups
+            .iter_mut()
+            .find(|g| g.city.is_some() && same_place(g, a))
+        {
             g.sources.push(a.source.clone());
             if g.city.is_none() {
                 g.city = a.city.clone();
@@ -746,7 +838,10 @@ fn merge(answers: &[GeoAnswer], winner: Option<&str>, priority: &[String]) -> Ve
             country_sources: Vec::new(),
         });
     }
-    for a in answers.iter().filter(|a| !has_place(a) && a.country.is_some()) {
+    for a in answers
+        .iter()
+        .filter(|a| !has_place(a) && a.country.is_some())
+    {
         if let Some(g) = groups.iter_mut().find(|g| g.country == a.country) {
             g.country_sources.push(a.source.clone());
         } else {
@@ -801,15 +896,18 @@ fn consensus(answers: &mut Vec<GeoAnswer>, priority: &[String]) -> Option<Value>
     let total: usize = votes.values().map(|v| v.0).sum();
     let winner = votes
         .iter()
-        .max_by(|a, b| a.1 .0.cmp(&b.1 .0).then(b.1 .1.cmp(&a.1 .1)))
+        .max_by(|a, b| a.1.0.cmp(&b.1.0).then(b.1.1.cmp(&a.1.1)))
         .map(|(c, _)| c.to_string());
     let agreeing = winner
         .as_deref()
         .and_then(|w| votes.get(w))
         .map(|v| v.0)
         .unwrap_or(0);
-    let mut other_countries: Vec<String> =
-        votes.keys().filter(|c| Some(**c) != winner.as_deref()).map(|c| c.to_string()).collect();
+    let mut other_countries: Vec<String> = votes
+        .keys()
+        .filter(|c| Some(**c) != winner.as_deref())
+        .map(|c| c.to_string())
+        .collect();
     other_countries.sort();
 
     // A position without a city is a "country centre" point: prefer sources
@@ -830,7 +928,10 @@ fn consensus(answers: &mut Vec<GeoAnswer>, priority: &[String]) -> Option<Value>
         let mut max = 0f64;
         for (i, a) in located.iter().enumerate() {
             for b in &located[i + 1..] {
-                max = max.max(haversine_km((a.latitude?, a.longitude?), (b.latitude?, b.longitude?)));
+                max = max.max(haversine_km(
+                    (a.latitude?, a.longitude?),
+                    (b.latitude?, b.longitude?),
+                ));
             }
         }
         Some(max.round() as u32)
@@ -838,13 +939,18 @@ fn consensus(answers: &mut Vec<GeoAnswer>, priority: &[String]) -> Option<Value>
         None
     };
     // City / region: the agreeing highest-priority source, even without coordinates.
-    let named = answers.iter().find(|a| a.city.is_some() && a.country == winner);
+    let named = answers
+        .iter()
+        .find(|a| a.city.is_some() && a.country == winner);
 
     let mut c = Map::new();
     if let Some(v) = winner.as_ref() {
         c.insert("country".into(), Value::String(v.clone()));
     }
-    c.insert("agreement".into(), Value::String(format!("{agreeing}/{total}")));
+    c.insert(
+        "agreement".into(),
+        Value::String(format!("{agreeing}/{total}")),
+    );
     c.insert("agreeing".into(), Value::Number(agreeing.into()));
     c.insert("total".into(), Value::Number(total.into()));
     if !other_countries.is_empty() {
@@ -853,11 +959,15 @@ fn consensus(answers: &mut Vec<GeoAnswer>, priority: &[String]) -> Option<Value>
             Value::Array(other_countries.into_iter().map(Value::String).collect()),
         );
     }
-    let region = best.and_then(|b| b.region.clone()).or_else(|| named.and_then(|n| n.region.clone()));
+    let region = best
+        .and_then(|b| b.region.clone())
+        .or_else(|| named.and_then(|n| n.region.clone()));
     if let Some(v) = region {
         c.insert("region".into(), Value::String(v));
     }
-    let city = best.and_then(|b| b.city.clone()).or_else(|| named.and_then(|n| n.city.clone()));
+    let city = best
+        .and_then(|b| b.city.clone())
+        .or_else(|| named.and_then(|n| n.city.clone()));
     if let Some(v) = city {
         c.insert("city".into(), Value::String(v));
     }
