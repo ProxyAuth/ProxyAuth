@@ -36,6 +36,7 @@
 //! `config.json` under the `geoip` section.
 
 pub mod archive;
+pub mod full;
 pub mod sync;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -49,7 +50,8 @@ use tracing::{info, warn};
 pub struct GeoInfo {
     /// Origin ASN number, e.g. `AS15169`.
     pub asn: String,
-    /// ASN name, e.g. `GOOGLE` / `CLOUDFLARE`.
+    /// Company / organization name (e.g. `Meta Platforms, Inc.`),
+    /// falling back to the AS name (e.g. `FACEBOOK`) when unknown.
     pub asn_name: String,
     /// City name, lower-case as stored by the database.
     pub city: String,
@@ -79,6 +81,81 @@ struct Store {
     env: heed::Env,
     prefixes: Option<heed::Database<heed::types::Bytes, heed::types::Bytes>>,
     asns: Option<heed::Database<heed::types::Bytes, heed::types::Bytes>>,
+    /// City-level GeoIP data: `[source u16 BE][family u8][start bytes]`
+    /// -> `[end bytes][location id u32 BE]` (ipdb's `geo_ranges`).
+    geo_ranges: Option<heed::Database<heed::types::Bytes, heed::types::Bytes>>,
+    /// Location id -> location JSON `{country, region, city, …}`
+    /// (ipdb's `geo_locations`).
+    geo_locations: Option<heed::Database<heed::types::Bytes, heed::types::Bytes>>,
+    /// Source metadata table (`sources`), used to rebuild the range-source
+    /// list after an import.
+    sources: Option<heed::Database<heed::types::Bytes, heed::types::Bytes>>,
+    /// Range-based GeoIP sources (id, name) in priority order. Rebuilt by
+    /// [`refresh_geo_sources`] after each archive import — on a fresh
+    /// install the tables are still empty when [`init`] runs.
+    geo_sources: std::sync::RwLock<Vec<(u16, String)>>,
+}
+
+/// Priority order for range-based GeoIP source names — matches ipdb's
+/// default `GEOIP_PROVIDERS` order (operator-declared geofeeds first, then
+/// city-level databases, then country-only sources). Sources not listed
+/// here sort last, alphabetically.
+const GEO_SOURCE_PRIORITY: [&str; 5] = [
+    "geofeed",
+    "geolite2-city",
+    "dbip-city-lite",
+    "user-country",
+    "server-country",
+];
+
+/// Sorts `(source id, name)` pairs by [`GEO_SOURCE_PRIORITY`], then
+/// alphabetically.
+fn sort_geo_sources(list: &mut [(u16, String)]) {
+    let rank = |name: &str| {
+        GEO_SOURCE_PRIORITY
+            .iter()
+            .position(|n| *n == name)
+            .unwrap_or(usize::MAX)
+    };
+    list.sort_by(|a, b| rank(&a.1).cmp(&rank(&b.1)).then_with(|| a.1.cmp(&b.1)));
+}
+
+/// Collects the range-based GeoIP sources `(id, name)` from the `sources`
+/// table (entries whose `storage` is `"ranges"`).
+fn collect_geo_sources(
+    db: &heed::Database<heed::types::Bytes, heed::types::Bytes>,
+    rtxn: &heed::RoTxn,
+    out: &mut Vec<(u16, String)>,
+) {
+    let Ok(iter) = db.iter(rtxn) else { return };
+    for item in iter {
+        let Ok((_, value)) = item else { continue };
+        let Ok(info) = serde_json::from_slice::<serde_json::Value>(value) else {
+            continue;
+        };
+        let is_range = info.get("storage").and_then(|v| v.as_str()) == Some("ranges");
+        let id = info.get("id").and_then(|v| v.as_u64()).map(|v| v as u16);
+        let name = info.get("name").and_then(|v| v.as_str());
+        if is_range && let (Some(id), Some(name)) = (id, name) {
+            out.push((id, name.to_string()));
+        }
+    }
+}
+
+/// Rebuilds the range-based GeoIP source priority list from the `sources`
+/// table. Called after each successful archive import: on a fresh install
+/// the tables are still empty when [`init`] runs, and the list must pick
+/// up the sources the import just wrote.
+pub fn refresh_geo_sources() {
+    let Some(s) = store() else { return };
+    let Some(db) = &s.sources else { return };
+    let Ok(rtxn) = s.env.read_txn() else { return };
+    let mut list = Vec::new();
+    collect_geo_sources(db, &rtxn, &mut list);
+    sort_geo_sources(&mut list);
+    if let Ok(mut current) = s.geo_sources.write() {
+        *current = list;
+    }
 }
 
 static STORE: OnceLock<Option<Store>> = OnceLock::new();
@@ -153,6 +230,32 @@ pub fn init(path: &str) {
             let asns = env
                 .create_database::<heed::types::Bytes, heed::types::Bytes>(&mut wtxn, Some("asns"))
                 .ok();
+            let geo_ranges = env
+                .create_database::<heed::types::Bytes, heed::types::Bytes>(
+                    &mut wtxn,
+                    Some("geo_ranges"),
+                )
+                .ok();
+            let geo_locations = env
+                .create_database::<heed::types::Bytes, heed::types::Bytes>(
+                    &mut wtxn,
+                    Some("geo_locations"),
+                )
+                .ok();
+            let sources = env
+                .create_database::<heed::types::Bytes, heed::types::Bytes>(
+                    &mut wtxn,
+                    Some("sources"),
+                )
+                .ok();
+            // Initial range-source list — empty on a fresh install (tables
+            // filled later by the import, which then calls
+            // `refresh_geo_sources`).
+            let mut geo_sources = Vec::new();
+            if let Some(db) = &sources {
+                collect_geo_sources(db, &wtxn, &mut geo_sources);
+            }
+            sort_geo_sources(&mut geo_sources);
             if let Err(e) = wtxn.commit() {
                 warn!(path, error = %e, "GeoIP: cannot commit init txn");
             }
@@ -161,6 +264,10 @@ pub fn init(path: &str) {
                 env,
                 prefixes,
                 asns,
+                geo_ranges,
+                geo_locations,
+                sources,
+                geo_sources: std::sync::RwLock::new(geo_sources),
             }));
         }
         Err(e) => {
@@ -253,6 +360,13 @@ fn lookup_in(s: &Store, ip: IpAddr) -> GeoInfo {
         }
     }
 
+    // City-level GeoIP (geolite2/dbip/geofeed/…) lives in `geo_ranges` +
+    // `geo_locations`, NOT in `prefixes_v2` — probe the range sources and
+    // let them take precedence over whatever the prefix records carried.
+    let (geo_country, geo_city) = geo_range_lookup(s, &rtxn, ip);
+    let country = geo_country.or(country);
+    let city = geo_city.or(city);
+
     let asn_name = asn
         .and_then(|n| lookup_asn_name(&rtxn, s.asns.as_ref(), n))
         .unwrap_or_default();
@@ -271,8 +385,12 @@ fn lookup_in(s: &Store, ip: IpAddr) -> GeoInfo {
     }
 }
 
-/// Resolves an ASN number to its name via the `asns` table
+/// Resolves an ASN number to its company name via the `asns` table
 /// (key: `asn.to_be_bytes()`, value: JSON object or array of objects).
+///
+/// The `organization` field (company name, e.g. `Meta Platforms, Inc.`)
+/// is preferred — that is what the access log shows; falls back to
+/// `as_name` (e.g. `FACEBOOK`) when no organization is known.
 fn lookup_asn_name(
     rtxn: &heed::RoTxn,
     asns: Option<&heed::Database<heed::types::Bytes, heed::types::Bytes>>,
@@ -283,9 +401,84 @@ fn lookup_asn_name(
     let items = value.as_array().cloned().unwrap_or_else(|| vec![value]);
     items
         .iter()
-        .find_map(|v| v.get("as_name").and_then(|s| s.as_str()))
+        .find_map(|v| v.get("organization").and_then(|s| s.as_str()))
+        .or_else(|| {
+            items
+                .iter()
+                .find_map(|v| v.get("as_name").and_then(|s| s.as_str()))
+        })
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
+}
+
+/// Probes `geo_ranges` / `geo_locations` for `ip`, walking the range-based
+/// GeoIP sources in priority order (this is where city-level data lives —
+/// `prefixes_v2` only carries routing/registration records).
+///
+/// Mirrors ipdb's range layout: key `[source u16 BE][family u8][start
+/// bytes]` -> value `[end bytes][location id u32 BE]`, one
+/// `get_lower_than_or_equal_to` probe per source. Returns the first
+/// country and the first city found — sources are priority-ordered, so the
+/// most authoritative source wins.
+fn geo_range_lookup(
+    s: &Store,
+    rtxn: &heed::RoTxn,
+    ip: IpAddr,
+) -> (Option<String>, Option<String>) {
+    let (Some(ranges), Some(locations)) = (&s.geo_ranges, &s.geo_locations) else {
+        return (None, None);
+    };
+    let (family, bytes): (u8, Vec<u8>) = match ip {
+        IpAddr::V4(a) => (4, a.octets().to_vec()),
+        IpAddr::V6(a) => (6, a.octets().to_vec()),
+    };
+    let guard = s.geo_sources.read().ok();
+    let sources: &[(u16, String)] = match &guard {
+        Some(g) => g.as_slice(),
+        None => &[],
+    };
+    let mut country = None;
+    let mut city = None;
+    for (id, _name) in sources {
+        let mut key = id.to_be_bytes().to_vec();
+        key.push(family);
+        key.extend_from_slice(&bytes);
+        let Ok(Some((found, value))) = ranges.get_lower_than_or_equal_to(rtxn, &key) else {
+            continue;
+        };
+        // The found key must belong to the same source+family and start at
+        // or below the IP; the value carries the range end + location id.
+        if found.len() != key.len() || found[..3] != key[..3] || value.len() != bytes.len() + 4 {
+            continue;
+        }
+        if &value[..bytes.len()] < bytes.as_slice() {
+            continue; // IP falls after the end of the previous range
+        }
+        let Ok(Some(raw)) = locations.get(rtxn, &value[bytes.len()..]) else {
+            continue;
+        };
+        let Ok(loc) = serde_json::from_slice::<serde_json::Value>(raw) else {
+            continue;
+        };
+        if country.is_none() {
+            country = loc
+                .get("country")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+        }
+        if city.is_none() {
+            city = loc
+                .get("city")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+        }
+        if country.is_some() && city.is_some() {
+            break;
+        }
+    }
+    (country, city)
 }
 
 /// Longest-prefix probe: tries exact keys `[family, len, network]` from

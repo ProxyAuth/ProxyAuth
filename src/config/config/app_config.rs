@@ -753,6 +753,14 @@ pub struct GeoIpConfig {
     /// (relative to the working directory).
     #[serde(default = "default_geoip_db_path")]
     pub db_path: String,
+
+    /// Maximum number of sources listed per record in `proxyauth lookup`
+    /// output (the same idea as ipdb's `LOOKUP_MAX_SOURCES`). Default: 5.
+    /// `0` means no limit. The `seen_by` field of each record always shows
+    /// the real total, even when the list is truncated. The CLI
+    /// `--max-sources` flag overrides this value.
+    #[serde(default = "default_geoip_lookup_max_sources")]
+    pub lookup_max_sources: usize,
 }
 
 impl Default for GeoIpConfig {
@@ -764,12 +772,17 @@ impl Default for GeoIpConfig {
             key: None,
             refresh_interval_secs: default_geoip_refresh_interval(),
             db_path: default_geoip_db_path(),
+            lookup_max_sources: default_geoip_lookup_max_sources(),
         }
     }
 }
 
 fn default_geoip_refresh_interval() -> u64 {
     21600 // 6 hours
+}
+
+fn default_geoip_lookup_max_sources() -> usize {
+    5
 }
 
 fn default_geoip_db_path() -> String {

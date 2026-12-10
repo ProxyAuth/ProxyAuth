@@ -71,13 +71,29 @@ pub fn spawn_sync_task(config: &AppConfig) {
         loop {
             // Check the remote version.
             let version_url_ref = version_url.as_deref().unwrap_or("/");
-            let remote_version = match fetch_version(&client, version_url_ref).await {
+            let (remote_version, remote_ready) = match fetch_version(&client, version_url_ref).await {
                 Ok(v) => v,
                 Err(e) => {
                     error!(error = %e, "GeoIP: version check failed");
                     continue;
                 }
             };
+
+            // not ready = remote database not built yet (fresh ipdb
+            // install, first full sync still running). Nothing worth
+            // downloading: retry shortly instead of importing an empty or
+            // partial archive. On an established ipdb, `ready` is true
+            // from startup and the running sync serves the previous
+            // complete version anyway (consistent LMDB snapshot), so this
+            // only ever hits fresh installs.
+            if !remote_ready || remote_version == 0 {
+                info!(
+                    retry_in_secs = RETRY_DELAY_SECS,
+                    "GeoIP: remote database not ready yet (first sync in progress)"
+                );
+                tokio::time::sleep(Duration::from_secs(RETRY_DELAY_SECS)).await;
+                continue;
+            }
 
             // Skip if the version hasn't changed.
             if let Some(local) = last_version
@@ -102,6 +118,10 @@ pub fn spawn_sync_task(config: &AppConfig) {
             match download_and_import(&client, url_ref, key_ref, &db_path).await {
                 Ok(imported_version) => {
                     last_version = Some(imported_version);
+                    // The import just wrote the `sources` table — rebuild the
+                    // range-source priority list so city/country lookups work
+                    // (tables are still empty on a fresh install's first init).
+                    super::refresh_geo_sources();
                     info!(version = imported_version, "GeoIP: import complete");
                     // Sleep AFTER the check so the first check runs promptly
                     // at startup (fresh installs populate their base right
@@ -127,7 +147,14 @@ pub fn spawn_sync_task(config: &AppConfig) {
 }
 
 /// Fetches the remote database version via HTTP.
-async fn fetch_version(client: &reqwest::Client, version_url: &str) -> Result<u64, String> {
+///
+/// Returns `(version, ready)`. `ready` defaults to `version > 0` when the
+/// server doesn't report the field (older ipdb), keeping backward
+/// compatibility.
+async fn fetch_version(
+    client: &reqwest::Client,
+    version_url: &str,
+) -> Result<(u64, bool), String> {
     let resp = client
         .get(version_url)
         .send()
@@ -147,13 +174,23 @@ async fn fetch_version(client: &reqwest::Client, version_url: &str) -> Result<u6
         .await
         .map_err(|e| format!("JSON decode error: {e}"))?;
 
-    json.get("version")
+    let version = json
+        .get("version")
         .and_then(|v| v.as_u64())
-        .ok_or_else(|| "missing or invalid 'version' field".to_string())
+        .ok_or_else(|| "missing or invalid 'version' field".to_string())?;
+    let ready = json
+        .get("ready")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(version > 0);
+    Ok((version, ready))
 }
 
 /// Delay between two download attempts after a failure (seconds).
 const RETRY_DELAY_SECS: u64 = 60;
+
+/// How often (seconds) the download progress is logged while the
+/// archive streams in.
+const PROGRESS_REPORT_SECS: u64 = 10;
 
 /// Downloads the encrypted archive and imports it into the local LMDB store.
 ///
@@ -191,6 +228,8 @@ async fn download_and_import(
         use std::io::Write;
         let mut file = std::fs::File::create(&tmp_path)
             .map_err(|e| format!("temp file error: {e}"))?;
+        let started = std::time::Instant::now();
+        let mut last_report = std::time::Instant::now();
         let mut downloaded: u64 = 0;
         while let Some(chunk) = resp
             .chunk()
@@ -200,13 +239,32 @@ async fn download_and_import(
             file.write_all(&chunk)
                 .map_err(|e| format!("temp write error: {e}"))?;
             downloaded += chunk.len() as u64;
+            // Periodic progress while data flows: the archive size is
+            // unknown upfront (ipdb streams it chunked, no
+            // Content-Length), so we report bytes received, elapsed
+            // time and average speed every PROGRESS_REPORT_SECS.
+            if last_report.elapsed() >= std::time::Duration::from_secs(PROGRESS_REPORT_SECS) {
+                let secs = started.elapsed().as_secs_f64().max(0.001);
+                let mib = downloaded as f64 / 1_048_576.0;
+                info!(
+                    downloaded_mib = format!("{mib:.1}"),
+                    speed_mib_s = format!("{:.1}", mib / secs),
+                    elapsed_s = secs as u64,
+                    "GeoIP: archive download in progress"
+                );
+                last_report = std::time::Instant::now();
+            }
         }
         file.flush()
             .map_err(|e| format!("temp flush error: {e}"))?;
-        tracing::debug!(
-            path = %tmp_path,
+        let secs = started.elapsed().as_secs_f64().max(0.001);
+        let mib = downloaded as f64 / 1_048_576.0;
+        info!(
             bytes = downloaded,
-            "GeoIP: archive streamed to temp file"
+            downloaded_mib = format!("{mib:.1}"),
+            elapsed_s = secs as u64,
+            speed_mib_s = format!("{:.1}", mib / secs),
+            "GeoIP: archive fully downloaded"
         );
     }
 
@@ -220,7 +278,7 @@ async fn download_and_import(
             let mut buf_reader = std::io::BufReader::new(file);
             archive::import_archive(&key, &db_path_owned, &mut buf_reader)
         })();
-        // Le fichier temporaire est supprimé dans tous les cas.
+        // The temp file is removed in every case.
         let _ = std::fs::remove_file(&tmp_path_owned);
         result
     })
