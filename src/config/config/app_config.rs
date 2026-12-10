@@ -765,13 +765,16 @@ pub struct GeoIpConfig {
     pub lookup_max_sources: usize,
 
     /// Resolve client hostnames through reverse DNS (PTR records) and
-    /// render them in the `[geoip_hostname]` log field. Applies to
+    /// render them in the `[geoip_hostname]` log field. Applies to all
+    /// addresses: public IPs keep their full database record (ASN,
+    /// organization, city, country) with the hostname added on top;
     /// private/local addresses that did not match any `custom_ranges`
-    /// entry (custom-range matches with `resolve_hostname: true` are
-    /// handled per range). Resolution is asynchronous and cached, so
-    /// request handling never blocks on DNS; the first request for a
-    /// given IP may still render `"-"` while the lookup is in flight.
-    /// Default: false.
+    /// entry show the hostname only (custom-range matches with
+    /// `resolve_hostname: true` are handled per range). Resolution is
+    /// asynchronous and cached — including a negative cache for addresses
+    /// without a PTR record — so request handling never blocks on DNS;
+    /// the first request for a given IP may still render `"-"` while the
+    /// lookup is in flight. Default: false.
     #[serde(default)]
     pub resolve_hostname: bool,
 

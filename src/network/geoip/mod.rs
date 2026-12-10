@@ -220,9 +220,11 @@ static CUSTOM_RANGES: std::sync::RwLock<Vec<CustomEntry>> = std::sync::RwLock::n
 /// Global reverse-DNS switch (`geoip.resolve_hostname`).
 static RESOLVE_HOSTNAME: AtomicBool = AtomicBool::new(false);
 
-/// Cache of resolved hostnames: IP -> PTR name. Internal addresses are
-/// stable, so entries live for the process lifetime.
-static PTR_CACHE: OnceLock<std::sync::RwLock<HashMap<IpAddr, String>>> = OnceLock::new();
+/// Cache of PTR resolutions: IP -> `Some(hostname)` when a PTR record was
+/// found, `None` when the address was resolved but has no PTR record
+/// (negative cache — prevents re-resolving PTR-less addresses on every
+/// request). Entries live for the process lifetime.
+static PTR_CACHE: OnceLock<std::sync::RwLock<HashMap<IpAddr, Option<String>>>> = OnceLock::new();
 
 /// Queue feeding the background resolver worker.
 static PTR_QUEUE: OnceLock<mpsc::Sender<IpAddr>> = OnceLock::new();
@@ -308,7 +310,7 @@ pub fn resolve_hostname_enabled() -> bool {
     RESOLVE_HOSTNAME.load(Ordering::Relaxed)
 }
 
-fn ptr_cache() -> &'static std::sync::RwLock<HashMap<IpAddr, String>> {
+fn ptr_cache() -> &'static std::sync::RwLock<HashMap<IpAddr, Option<String>>> {
     PTR_CACHE.get_or_init(|| std::sync::RwLock::new(HashMap::new()))
 }
 
@@ -316,8 +318,11 @@ fn ptr_pending() -> &'static std::sync::RwLock<HashSet<IpAddr>> {
     PTR_PENDING.get_or_init(|| std::sync::RwLock::new(HashSet::new()))
 }
 
-/// Returns the cached PTR hostname for `ip`, if already resolved.
-fn cached_hostname(ip: &IpAddr) -> Option<String> {
+/// PTR resolution state for `ip` from the cache:
+/// - `None` — not resolved yet (unknown)
+/// - `Some(Some(name))` — resolved, PTR record found
+/// - `Some(None)` — resolved, no PTR record (negative cache)
+fn ptr_resolved(ip: &IpAddr) -> Option<Option<String>> {
     ptr_cache().read().ok()?.get(ip).cloned()
 }
 
@@ -325,7 +330,7 @@ fn cached_hostname(ip: &IpAddr) -> Option<String> {
 /// dropped when the queue is full — the IP is then retried on a later
 /// lookup since it is not cached yet).
 fn enqueue_hostname(ip: IpAddr) {
-    if cached_hostname(&ip).is_some() {
+    if ptr_resolved(&ip).is_some() {
         return;
     }
     let Some(tx) = PTR_QUEUE.get() else { return };
@@ -371,7 +376,7 @@ pub fn spawn_hostname_resolver() {
 
 async fn hostname_resolver_worker(mut rx: mpsc::Receiver<IpAddr>) {
     while let Some(ip) = rx.recv().await {
-        if cached_hostname(&ip).is_some() {
+        if ptr_resolved(&ip).is_some() {
             if let Ok(mut p) = ptr_pending().write() {
                 p.remove(&ip);
             }
@@ -384,10 +389,10 @@ async fn hostname_resolver_worker(mut rx: mpsc::Receiver<IpAddr>) {
         if let Ok(mut p) = ptr_pending().write() {
             p.remove(&ip);
         }
-        if let Some(name) = resolved
-            && let Ok(mut cache) = ptr_cache().write()
-        {
-            cache.insert(ip, name);
+        // Cache the outcome either way — `None` records "no PTR record" so
+        // the address is not re-resolved on every later request.
+        if let Ok(mut cache) = ptr_cache().write() {
+            cache.insert(ip, resolved);
         }
     }
 }
@@ -617,11 +622,13 @@ fn resolve_info(ip: IpAddr) -> (GeoInfo, bool) {
     // Custom internal ranges win over the database and the private filter.
     if let Some(entry) = custom_range_match(ip) {
         if entry.resolve_hostname {
-            if let Some(hostname) = cached_hostname(&ip) {
-                return (entry.to_geo_info(Some(hostname)), true);
+            match ptr_resolved(&ip) {
+                Some(hostname) => return (entry.to_geo_info(hostname), true),
+                None => {
+                    enqueue_hostname(ip);
+                    return (entry.to_geo_info(None), false);
+                }
             }
-            enqueue_hostname(ip);
-            return (entry.to_geo_info(None), false);
         }
         return (entry.to_geo_info(None), true);
     }
@@ -630,11 +637,14 @@ fn resolve_info(ip: IpAddr) -> (GeoInfo, bool) {
     // global reverse-DNS switch names them from their PTR record.
     if is_local_or_private(ip) {
         if resolve_hostname_enabled() {
-            if let Some(hostname) = cached_hostname(&ip) {
-                return (hostname_geo_info(&hostname), true);
+            match ptr_resolved(&ip) {
+                Some(Some(hostname)) => return (hostname_geo_info(&hostname), true),
+                Some(None) => return (GeoInfo::unknown(), true),
+                None => {
+                    enqueue_hostname(ip);
+                    return (GeoInfo::unknown(), false);
+                }
             }
-            enqueue_hostname(ip);
-            return (GeoInfo::unknown(), false);
         }
         return (GeoInfo::unknown(), true);
     }
@@ -642,7 +652,21 @@ fn resolve_info(ip: IpAddr) -> (GeoInfo, bool) {
     let Some(s) = store() else {
         return (GeoInfo::unknown(), true);
     };
-    (lookup_in(s, ip), true)
+    let mut info = lookup_in(s, ip);
+    // Public addresses keep their full database record (ASN, organization,
+    // city, country); the PTR hostname is added on top when the global
+    // switch is on.
+    if resolve_hostname_enabled() {
+        match ptr_resolved(&ip) {
+            Some(Some(hostname)) => info.hostname = hostname,
+            Some(None) => {} // known: no PTR record — nothing to add
+            None => {
+                enqueue_hostname(ip);
+                return (info, false); // pending — do not cache yet
+            }
+        }
+    }
+    (info, true)
 }
 
 /// GeoInfo for a bare PTR hostname (no ASN, no static name, no location).
