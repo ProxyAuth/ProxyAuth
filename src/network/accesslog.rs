@@ -132,11 +132,21 @@ impl LogContext {
         // format actually renders [username]/[token_id]. Nothing outside
         // the formatter (`emit`) reads them, so formats without those
         // fields skip two String allocations per request.
-        let fields = required_fields();
-        let (u, t) = (
-            (fields.username && !username.is_empty()).then(|| username.to_string()),
-            (fields.token_id && !token_id.is_empty()).then(|| token_id.to_string()),
-        );
+        //
+        // Before `init()` compiles the format (tests, early startup) there
+        // is no compiled format to gate against — store unconditionally so
+        // the context stays correct; production always inits first, so the
+        // gating still applies on the hot path.
+        let (u, t) = match REQUIRED.get() {
+            None => (
+                (!username.is_empty()).then(|| username.to_string()),
+                (!token_id.is_empty()).then(|| token_id.to_string()),
+            ),
+            Some(fields) => (
+                (fields.username && !username.is_empty()).then(|| username.to_string()),
+                (fields.token_id && !token_id.is_empty()).then(|| token_id.to_string()),
+            ),
+        };
         match entry {
             Some(ctx) => {
                 ctx.username = u;

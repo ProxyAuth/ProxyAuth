@@ -608,21 +608,18 @@ async fn try_forward_to_backend(
     // the same string on every request, so re-parsing it each time was
     // pure waste. The map stays bounded by the number of distinct
     // configured backends.
-    let uri_backend: Arc<Uri> =
-        match BACKEND_URI_CACHE.with(|c| c.borrow().get(backend).cloned()) {
-            Some(u) => u,
-            None => {
-                let parsed: Uri = backend
-                    .parse()
-                    .map_err(|_| ForwardError::AllBackendsFailed)?;
-                let arc = Arc::new(parsed);
-                BACKEND_URI_CACHE.with(|c| {
-                    c.borrow_mut()
-                        .insert(backend.to_string(), Arc::clone(&arc))
-                });
-                arc
-            }
-        };
+    let uri_backend: Arc<Uri> = match BACKEND_URI_CACHE.with(|c| c.borrow().get(backend).cloned()) {
+        Some(u) => u,
+        None => {
+            let parsed: Uri = backend
+                .parse()
+                .map_err(|_| ForwardError::AllBackendsFailed)?;
+            let arc = Arc::new(parsed);
+            BACKEND_URI_CACHE
+                .with(|c| c.borrow_mut().insert(backend.to_string(), Arc::clone(&arc)));
+            arc
+        }
+    };
 
     // PERF: build the outgoing URI with a builder instead of cloning the
     // whole incoming Uri only to overwrite two of its three fields.
@@ -640,7 +637,9 @@ async fn try_forward_to_backend(
     if let Some(pq) = uri.path_and_query() {
         uri_builder = uri_builder.path_and_query(pq.clone());
     }
-    let full_uri = uri_builder.build().map_err(|_| ForwardError::AllBackendsFailed)?;
+    let full_uri = uri_builder
+        .build()
+        .map_err(|_| ForwardError::AllBackendsFailed)?;
     let mut builder = Request::builder().method(method.clone()).uri(full_uri);
 
     // SECURITY/CORRECTNESS FIX: previously only excluded "Host" here —
