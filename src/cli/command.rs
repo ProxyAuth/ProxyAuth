@@ -41,6 +41,19 @@ pub enum Commands {
     Sync {
         target: Option<String>,
     },
+    /// Look up an IP in the local GeoIP database and print the full
+    /// JSON record — the same shape as `ipdb lookup`: summary, routing /
+    /// registration sections, and the GeoIP consensus (providers, merged
+    /// locations). Reads the local LMDB store built from the ipdb archive;
+    /// no server connection needed.
+    Lookup {
+        ip: String,
+        /// Maximum number of sources listed per record (overrides the
+        /// `geoip.lookup_max_sources` config value; 0 = no limit).
+        /// `seen_by` always shows the real total.
+        #[arg(long)]
+        max_sources: Option<usize>,
+    },
     /// Create or update a user directly in the configured database
     /// (requires `databases` to be set in config.json). If --password is
     /// omitted, you'll be prompted for it interactively (hidden input).

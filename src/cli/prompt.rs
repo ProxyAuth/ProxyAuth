@@ -188,6 +188,45 @@ pub async fn prompt() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
+        Some(Commands::Lookup { ip, max_sources }) => {
+            // Read-only against the local GeoIP LMDB — no user switch:
+            // root can read the store whatever its owner, and the run user
+            // can read its own. A permissions problem surfaces as a clear
+            // LMDB open error below.
+            let config: Arc<AppConfig> = load_config("/etc/proxyauth/config/config.json");
+            let addr: std::net::IpAddr = match ip.trim().parse() {
+                Ok(a) => a,
+                Err(_) => {
+                    eprintln!("{ip:?} is not a valid IPv4 or IPv6 address");
+                    std::process::exit(2);
+                }
+            };
+            // Install the configured custom ranges / reverse-DNS switch so
+            // the lookup can apply them (the CLI resolves PTRs synchronously).
+            crate::network::geoip::set_custom_ranges(
+                &config.geoip.custom_ranges,
+                config.geoip.resolve_hostname,
+            );
+            // CLI flag wins over the configured geoip.lookup_max_sources.
+            let limit = max_sources.unwrap_or(config.geoip.lookup_max_sources);
+            match crate::network::geoip::full::lookup_json(&config.geoip.db_path, addr, limit) {
+                Ok(value) => match serde_json::to_string_pretty(&value) {
+                    Ok(json) => {
+                        println!("{json}");
+                        std::process::exit(0);
+                    }
+                    Err(e) => {
+                        eprintln!("Cannot serialize the lookup result: {e}");
+                        std::process::exit(1);
+                    }
+                },
+                Err(e) => {
+                    eprintln!("GeoIP lookup failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+
         Some(Commands::Stats) => {
             let config: Arc<AppConfig> = load_config("/etc/proxyauth/config/config.json");
             // Reads run_user from config.json (loaded above, while still

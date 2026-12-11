@@ -10,7 +10,7 @@ use arc_swap::ArcSwap;
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -212,9 +212,10 @@ pub struct AppConfig {
     /// GeoIP configuration for IP-to-geography lookups in the access log.
     /// When enabled, ProxyAuth periodically fetches an encrypted IPDB archive
     /// from the configured URL, decrypts it, and stores it in a local LMDB
-    /// database. The `[geo_asn]`, `[geo_asn_name]`, `[geo_city]`, and
-    /// `[geo_country]` log format fields then resolve client IPs to their
-    /// ASN, ASN name, city, and country.
+    /// database. The `[geo_asn]`, `[geo_asn_name]`, `[geo_city]`,
+    /// `[geo_country]`, and `[geoip_hostname]` log format fields then
+    /// resolve client IPs to their ASN, ASN/organization name, city,
+    /// country, and reverse-DNS hostname.
     #[serde(default)]
     pub geoip: GeoIpConfig,
 
@@ -718,8 +719,9 @@ pub struct AuthRequest {
 /// When `enabled` is true, ProxyAuth periodically fetches an encrypted
 /// IPDB archive from `url`, decrypts it with `key`, and stores it in the
 /// local LMDB database at `db_path`. The log format fields `[geo_asn]`,
-/// `[geo_asn_name]`, `[geo_city]`, and `[geo_country]` then resolve
-/// client IPs to their ASN, ASN name, city, and country.
+/// `[geo_asn_name]`, `[geo_city]`, `[geo_country]`, and
+/// `[geoip_hostname]` then resolve client IPs to their ASN, ASN name,
+/// city, country, and reverse-DNS hostname.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GeoIpConfig {
     /// Master switch. When false (the default), all geo lookups return `"-"`
@@ -753,6 +755,72 @@ pub struct GeoIpConfig {
     /// (relative to the working directory).
     #[serde(default = "default_geoip_db_path")]
     pub db_path: String,
+
+    /// Maximum number of sources listed per record in `proxyauth lookup`
+    /// output (the same idea as ipdb's `LOOKUP_MAX_SOURCES`). Default: 5.
+    /// `0` means no limit. The `seen_by` field of each record always shows
+    /// the real total, even when the list is truncated. The CLI
+    /// `--max-sources` flag overrides this value.
+    #[serde(default = "default_geoip_lookup_max_sources")]
+    pub lookup_max_sources: usize,
+
+    /// Resolve client hostnames through reverse DNS (PTR records) and
+    /// render them in the `[geoip_hostname]` log field. Applies to all
+    /// addresses: public IPs keep their full database record (ASN,
+    /// organization, city, country) with the hostname added on top;
+    /// private/local addresses that did not match any `custom_ranges`
+    /// entry show the hostname only (custom-range matches with
+    /// `resolve_hostname: true` are handled per range). Resolution is
+    /// asynchronous and cached — including a negative cache for addresses
+    /// without a PTR record — so request handling never blocks on DNS;
+    /// the first request for a given IP may still render `"-"` while the
+    /// lookup is in flight. Default: false.
+    #[serde(default)]
+    pub resolve_hostname: bool,
+
+    /// Custom names (and optional locations) for internal IP ranges —
+    /// entries take precedence over the GeoIP database and over the
+    /// private-address filtering (private IPs render `"-"` everywhere
+    /// unless a custom range names them).
+    ///
+    /// ```json
+    /// "custom_ranges": {
+    ///   "192.168.0.0/24": "Poste Office IT",
+    ///   "10.10.0.0/16": { "name": "Datacenter", "city": "Lyon", "country": "FR" },
+    ///   "192.168.50.0/24": { "resolve_hostname": true }
+    /// }
+    /// ```
+    ///
+    /// A plain string is the shorthand for `{ "name": "..." }`.
+    /// Invalid CIDRs are skipped with a warning at startup.
+    #[serde(default)]
+    pub custom_ranges: BTreeMap<String, CustomGeoRange>,
+}
+
+/// One `geoip.custom_ranges` entry: either a plain name (shorthand) or an
+/// object with an optional name, optional location fields, and an optional
+/// per-range reverse-DNS switch.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum CustomGeoRange {
+    /// Shorthand — `"192.168.0.0/24": "Poste Office IT"`.
+    Name(String),
+    /// Full form — name plus optional location and PTR switch.
+    Full {
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        city: Option<String>,
+        #[serde(default)]
+        country: Option<String>,
+        #[serde(default)]
+        region: Option<String>,
+        /// Resolve the hostname (PTR) for addresses in this range and use
+        /// it as the display name, falling back to `name` when the PTR
+        /// record is missing or not resolved yet.
+        #[serde(default)]
+        resolve_hostname: bool,
+    },
 }
 
 impl Default for GeoIpConfig {
@@ -764,12 +832,19 @@ impl Default for GeoIpConfig {
             key: None,
             refresh_interval_secs: default_geoip_refresh_interval(),
             db_path: default_geoip_db_path(),
+            lookup_max_sources: default_geoip_lookup_max_sources(),
+            resolve_hostname: false,
+            custom_ranges: BTreeMap::new(),
         }
     }
 }
 
 fn default_geoip_refresh_interval() -> u64 {
     21600 // 6 hours
+}
+
+fn default_geoip_lookup_max_sources() -> usize {
+    5
 }
 
 fn default_geoip_db_path() -> String {
