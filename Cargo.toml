@@ -108,7 +108,7 @@ diesel = { version = "2.4", features = ["postgres", "mysql", "time"] }
 http = "1"
 hmac = "0.13"
 cookie = { version = "0.18.3", features = ["percent-encode"] }
-lettre = { version = "0.11.24", default-features = false, features = [ "tokio1-rustls", "builder", "smtp-transport", "ring", "webpki-roots" ] }
+lettre = { version = "0.11.26", default-features = false, features = [ "tokio1-rustls", "builder", "smtp-transport", "ring", "webpki-roots" ] }
 rpassword = "7.3"
 tokio-tungstenite = { version = "0.30", features = ["connect", "rustls-tls-webpki-roots"] }
 instant-acme = "0.8"
