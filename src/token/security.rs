@@ -17,7 +17,7 @@ use jiff::Timestamp;
 use regex::Regex;
 use serde_json::Value as JsonValue;
 use std::collections::HashMap;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 // Build metadata accessors. All of them are folded into the vault's key
 // at startup by `token::vault::build_key`, so a difference in any build
@@ -103,19 +103,43 @@ impl From<jiff::Error> for DateTokenError {
     }
 }
 
+thread_local! {
+    /// Memoized IANA timezone validation. `config.timezone` is constant
+    /// for the life of the process, so after a worker thread's first
+    /// request this is one string comparison — no tz-database lookup on
+    /// the per-request path (it used to run `TimeZone::get` every time).
+    static TZ_VALID_CACHE: std::cell::RefCell<Option<(String, bool)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Validates that `timezone` is a real IANA name, memoized per thread.
+/// Keeps misconfigured deployments honest without paying the lookup per
+/// request. The comparison itself is done in UTC instants, so no
+/// conversion is needed either way.
+fn timezone_is_valid(timezone: &str) -> bool {
+    TZ_VALID_CACHE.with(|c| {
+        let mut cell = c.borrow_mut();
+        if let Some((cached, valid)) = cell.as_ref() {
+            if cached == timezone {
+                return *valid;
+            }
+        }
+        let valid = jiff::tz::TimeZone::get(timezone).is_ok();
+        *cell = Some((timezone.to_string(), valid));
+        valid
+    })
+}
+
 pub fn check_date_token(
     time_str: &str,
     username: &str,
     ip: &str,
     timezone: &str,
 ) -> Result<u64, DateTokenError> {
-    // Validate that the timezone string is a real IANA name (cheap check,
-    // keeps misconfigured deployments honest). The comparison itself is
-    // done in UTC instants, so no conversion is needed.
-    jiff::tz::TimeZone::get(timezone).map_err(|_| {
+    if !timezone_is_valid(timezone) {
         warn!("[{}] invalid timezone '{}'", ip, timezone);
-        DateTokenError
-    })?;
+        return Err(DateTokenError);
+    }
 
     let expire_time: Timestamp = time_str
         .parse::<i64>()
@@ -133,13 +157,45 @@ pub fn check_date_token(
             DateTokenError
         })?;
 
-    if Timestamp::now() >= expire_time {
+    // PERF: one clock read for both the expiry test and the remaining-time
+    // computation — reading it twice could even report a negative window.
+    let now = Timestamp::now();
+    if now >= expire_time {
         warn!("[{}] token is expired for user {}", ip, username);
         return Err(DateTokenError);
     }
 
-    let diff = (expire_time - Timestamp::now()).as_secs_f64() as u64;
-    Ok(diff)
+    Ok((expire_time - now).as_secs_f64() as u64)
+}
+
+/// Fast path of [`check_date_token`] when the expiry is already a Unix
+/// epoch in seconds — which is what every sealed session carries. The
+/// string entry point used to stringify the epoch and re-parse it on
+/// every authenticated request; this skips both.
+pub fn check_date_token_secs(
+    expire_epoch: u64,
+    username: &str,
+    ip: &str,
+    timezone: &str,
+) -> Result<u64, DateTokenError> {
+    if !timezone_is_valid(timezone) {
+        warn!("[{}] invalid timezone '{}'", ip, timezone);
+        return Err(DateTokenError);
+    }
+
+    let expire_time = Timestamp::from_second(expire_epoch.min(i64::MAX as u64) as i64)
+        .map_err(|_| {
+            warn!("[{}] invalid expiration timestamp: {}", ip, expire_epoch);
+            DateTokenError
+        })?;
+
+    let now = Timestamp::now();
+    if now >= expire_time {
+        warn!("[{}] token is expired for user {}", ip, username);
+        return Err(DateTokenError);
+    }
+
+    Ok((expire_time - now).as_secs_f64() as u64)
 }
 
 /// Mints a sealed session token.
@@ -476,13 +532,9 @@ async fn verify_token(
         return Err("no valid token".to_string());
     }
 
-    let time_expire = check_date_token(
-        &session.expires_at().to_string(),
-        &user.username,
-        ip,
-        &config.timezone,
-    )
-    .map_err(|_| "Your token is expired")?;
+    let time_expire =
+        check_date_token_secs(session.expires_at(), &user.username, ip, &config.timezone)
+            .map_err(|_| "Your token is expired")?;
 
     if time_expire > max_lifetime {
         error!(
@@ -508,12 +560,15 @@ async fn verify_token(
                 .counter
                 .record_and_get(&user.username, session.id(), &time_expire.to_string());
 
-        info!(
+        // PERF: was `info!` — one formatted line per authenticated
+        // request, duplicating the access log. debug! keeps it available
+        // for troubleshooting without the per-request cost.
+        debug!(
             "[{}] user {} is logged token expire in {} seconds [token used: {}]",
             ip, user.username, time_expire, count
         );
     } else {
-        info!(
+        debug!(
             "[{}] user {} is logged token expire in {} seconds",
             ip, user.username, time_expire
         );
