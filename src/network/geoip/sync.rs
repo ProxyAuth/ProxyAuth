@@ -75,7 +75,16 @@ pub fn spawn_sync_task(config: &AppConfig) {
             {
                 Ok(v) => v,
                 Err(e) => {
-                    error!(error = %e, "GeoIP: version check failed");
+                    // Throttle: when ipdb is down the check fails
+                    // instantly (connection refused), so without a sleep
+                    // this loop would spin and log thousands of errors per
+                    // second. One log line + one retry per RETRY_DELAY_SECS.
+                    error!(
+                        error = %e,
+                        retry_in_secs = RETRY_DELAY_SECS,
+                        "GeoIP: version check failed"
+                    );
+                    tokio::time::sleep(Duration::from_secs(RETRY_DELAY_SECS)).await;
                     continue;
                 }
             };
@@ -104,6 +113,10 @@ pub fn spawn_sync_task(config: &AppConfig) {
                     version = remote_version,
                     "GeoIP: version unchanged, skipping"
                 );
+                // Wait the full refresh interval before checking again,
+                // otherwise this path would spin and hammer the version
+                // endpoint as fast as the network allows.
+                tokio::time::sleep(Duration::from_secs(interval_secs)).await;
                 continue;
             }
 

@@ -44,6 +44,26 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashMap::with_hasher(RandomState::default()));
     static PROXY_CLIENT_POOL: std::cell::RefCell<std::collections::HashMap<(String, String), ProxyArcClient, RandomState>> =
         std::cell::RefCell::new(std::collections::HashMap::with_hasher(RandomState::default()));
+
+    /// Parsed backend URIs, per worker — `try_forward_to_backend` used to
+    /// re-parse the same configured URL string on every request.
+    static BACKEND_URI_CACHE: std::cell::RefCell<std::collections::HashMap<String, Arc<Uri>, RandomState>> =
+        std::cell::RefCell::new(std::collections::HashMap::with_hasher(RandomState::default()));
+
+    /// Per-worker memo of the sticky "last good backend" entry for the
+    /// route/method/host most recently forwarded on this thread. See the
+    /// lookup site in `forward_failover` for the exactness argument.
+    static STICKY_MEMO: std::cell::RefCell<Option<StickyMemo>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Memoized sticky-backend entry (see `STICKY_MEMO`).
+struct StickyMemo {
+    route_key: String,
+    method: Method,
+    host: String,
+    url: Arc<str>,
+    when: Instant,
 }
 
 pub static LAST_GOOD_BACKEND: Lazy<AHasherDashMap<String, (String, Instant)>> =
@@ -51,6 +71,37 @@ pub static LAST_GOOD_BACKEND: Lazy<AHasherDashMap<String, (String, Instant)>> =
 pub static BACKEND_COOLDOWN: Lazy<AHasherDashMap<String, CooldownEntry>> =
     Lazy::new(Default::default);
 pub static ROUND_ROBIN_COUNTER: Lazy<AtomicUsize> = Lazy::new(|| AtomicUsize::new(0));
+
+thread_local! {
+    /// Last time this worker thread pruned the cooldown map.
+    static LAST_COOLDOWN_PRUNE: std::cell::Cell<Option<Instant>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Prunes expired cooldown entries at most once per second, per worker
+/// thread.
+///
+/// PERF: this used to run on *every* request inside `forward_failover` —
+/// a full `retain` walk under shard write locks, serialized across all
+/// workers at high request rates. Cooldown expiry is already enforced on
+/// read (`is_in_cooldown` compares `last_failed.elapsed()` against the
+/// entry's delay and returns false once expired), so the retain walk only
+/// bounds memory: running it once per second per thread keeps the same
+/// observable semantics (an expired entry never grants a cooldown) while
+/// taking the map walk off the hot path.
+fn prune_backend_cooldown_if_due() {
+    let now = Instant::now();
+    let due = LAST_COOLDOWN_PRUNE.with(|c| match c.get() {
+        Some(t) => now.duration_since(t) >= Duration::from_secs(1),
+        None => true,
+    });
+    if !due {
+        return;
+    }
+    LAST_COOLDOWN_PRUNE.with(|c| c.set(Some(now)));
+    BACKEND_COOLDOWN
+        .retain(|_, entry| now.duration_since(entry.last_failed) < backend_reset_threshold());
+}
 
 pub struct CooldownEntry {
     pub last_failed: Instant,
@@ -132,6 +183,17 @@ pub fn build_swrr_order<'a>(cands: &[&'a BackendConfig]) -> Vec<&'a BackendConfi
         return Vec::new();
     }
 
+    // PERF: a single candidate always wins the SWRR selection — with one
+    // backend there is no rotation to compute (`shift % 1 == 0` never
+    // rotates) and `current` nets out to zero every call anyway. Skipping
+    // the state-map churn (String clones + shard locks ×3) is therefore
+    // semantically identical, and single-backend pools are the common
+    // case. Multi-backend pools keep the full path below, which still
+    // initialises/syncs SWRR_STATE exactly as before.
+    if cands.len() == 1 {
+        return vec![cands[0]];
+    }
+
     let mut unique = AHashSet::default();
     let mut total_weight: i32 = 0;
     for b in cands {
@@ -191,8 +253,19 @@ pub fn build_swrr_order<'a>(cands: &[&'a BackendConfig]) -> Vec<&'a BackendConfi
 }
 
 pub async fn get_or_build_client(backend: &str) -> ArcClient {
-    let key = backend.trim().to_lowercase();
-    if let Some(client) = CLIENT_POOL.with(|p| p.borrow().get(&key).cloned()) {
+    // PERF: skip the to_lowercase() String allocation when the URL is
+    // already trimmed and ASCII-lowercase (the common case for configured
+    // backends like "http://127.0.0.1:8501"). A non-normalized URL still
+    // gets the owned lowered key, so pool identity is unchanged.
+    let trimmed = backend.trim();
+    let owned_key;
+    let key: &str = if trimmed.bytes().any(|b| b.is_ascii_uppercase()) {
+        owned_key = trimmed.to_lowercase();
+        &owned_key
+    } else {
+        trimmed
+    };
+    if let Some(client) = CLIENT_POOL.with(|p| p.borrow().get(key).cloned()) {
         return client;
     }
 
@@ -216,7 +289,10 @@ pub async fn get_or_build_client(backend: &str) -> ArcClient {
         .build::<_, BoxBody>(https);
 
     let arc_client = Arc::new(client);
-    CLIENT_POOL.with(|p| p.borrow_mut().insert(key, Arc::clone(&arc_client)));
+    CLIENT_POOL.with(|p| {
+        p.borrow_mut()
+            .insert(key.to_string(), Arc::clone(&arc_client))
+    });
     arc_client
 }
 
@@ -292,25 +368,77 @@ pub async fn forward_failover(
     proxy_addr: Option<&str>,
     route_key: &str,
 ) -> Result<Response<BoxBody>, ForwardError> {
-    let method = req.method().clone();
-    let uri = req.uri().clone();
-    let headers = req.headers().clone();
+    // PERF: destructure the request instead of cloning method/uri/headers.
+    // The three clones used to allocate on every request (Uri internals +
+    // every header value) even though nothing mutates them afterwards —
+    // the owned fields below are borrowed from here on, exactly like the
+    // old clones were.
+    let (parts, body) = req.into_parts();
+    let method = parts.method;
+    let uri = parts.uri;
+    let headers = parts.headers;
 
-    let body_bytes = req
-        .into_body()
+    let body_bytes = body
         .collect()
         .await
         .map_err(|_| ForwardError::AllBackendsFailed)?
         .to_bytes();
 
-    let now = Instant::now();
-    BACKEND_COOLDOWN
-        .retain(|_, entry| now.duration_since(entry.last_failed) < backend_reset_threshold());
+    prune_backend_cooldown_if_due();
 
-    let ctx_key = cache_key(route_key, &method, &uri, &headers);
     let retry_on_failure = is_idempotent_method(&method);
 
-    if let Some((cached_url, when)) = LAST_GOOD_BACKEND.get(&ctx_key).map(|e| e.clone()) {
+    // PERF: resolve the sticky entry through a per-worker memo first.
+    // At high request rates every worker reads the *same*
+    // `LAST_GOOD_BACKEND` key, so each read takes a shard read-lock on
+    // one shared cache line — pure cross-core ping-pong for an entry
+    // that only changes ~once per `backend_valid_duration_secs`. The
+    // memo holds the same `(url, when)` pair; on miss/expiry the global
+    // map is consulted (authoritative) and the memo refreshed from it,
+    // so a refresh done by another worker's slow path is picked up
+    // within one cycle. Every downstream check (pool membership,
+    // validity window, cooldown) still runs exactly as before on every
+    // request. Worst case after a backend failover: a worker whose memo
+    // still looks fresh makes one failed attempt against the old
+    // backend — the existing error path cools it down and falls through
+    // to normal selection, same as today.
+    let host = uri.authority().map(|a| a.as_str()).unwrap_or("default");
+    let sticky_entry: Option<(Arc<str>, Instant)> = STICKY_MEMO
+        .with(|m| {
+            let m = m.borrow();
+            m.as_ref()
+                .filter(|mm| {
+                    mm.route_key == route_key
+                        && mm.method == method
+                        && mm.host == host
+                        // Freshness filter: an expired memo must fall
+                        // through to the global map, which may hold a
+                        // newer entry refreshed by another worker —
+                        // without this the worker would keep taking the
+                        // slow path forever on its own stale timestamp.
+                        && mm.when.elapsed() <= backend_valid_duration()
+                })
+                .map(|mm| (Arc::clone(&mm.url), mm.when))
+        })
+        .or_else(|| {
+            LAST_GOOD_BACKEND
+                .get(&cache_key(route_key, &method, &uri, &headers))
+                .map(|e| {
+                    let entry = (Arc::<str>::from(e.0.as_str()), e.1);
+                    STICKY_MEMO.with(|m| {
+                        *m.borrow_mut() = Some(StickyMemo {
+                            route_key: route_key.to_string(),
+                            method: method.clone(),
+                            host: host.to_string(),
+                            url: Arc::clone(&entry.0),
+                            when: entry.1,
+                        });
+                    });
+                    entry
+                })
+        });
+
+    if let Some((cached_url, when)) = sticky_entry {
         // SECURITY/CORRECTNESS FIX: previously used `cached_url`
         // unconditionally, without checking it's actually a member of
         // *this* route's own `backends` pool. Even with `route_key`
@@ -319,7 +447,7 @@ pub async fn forward_failover(
         // still point somewhere no longer valid for this route — this
         // check makes that structurally impossible rather than merely
         // unlikely.
-        let cached_is_valid_for_route = backends.iter().any(|b| b.url == cached_url);
+        let cached_is_valid_for_route = backends.iter().any(|b| b.url == *cached_url);
         if cached_is_valid_for_route
             && when.elapsed() <= backend_valid_duration()
             && !is_in_cooldown(&cached_url)
@@ -337,7 +465,7 @@ pub async fn forward_failover(
                 Ok(resp) => return Ok(resp),
                 Err(_) => {
                     BACKEND_COOLDOWN
-                        .entry(cached_url.clone())
+                        .entry(cached_url.to_string())
                         .and_modify(|e| {
                             e.failures += 1;
                             e.last_failed = Instant::now();
@@ -358,6 +486,9 @@ pub async fn forward_failover(
         // Non-idempotent method and the sticky-backend shortcut above
         // either wasn't applicable or already failed once — a single
         // attempt against the first candidate backend, no failover.
+        // PERF: built lazily here — only this branch needs the formatted
+        // cache key; the steady-state sticky path never touches it.
+        let ctx_key = cache_key(route_key, &method, &uri, &headers);
         let active: Vec<&BackendConfig> = backends.iter().filter(|b| b.weight != -1).collect();
         let order_active = build_swrr_order(&active);
         if let Some(backend) = order_active.first() {
@@ -412,9 +543,11 @@ struct BackendTry<'a> {
     proxy_addr: Option<&'a str>,
 }
 
-async fn try_backends(
-    backends: &[&BackendConfig],
-    already_checked: &mut AHashSet<String>,
+async fn try_backends<'a>(
+    backends: &[&'a BackendConfig],
+    // PERF: borrowed URLs — the set only needs to deduplicate by value,
+    // no String clone per backend attempt.
+    already_checked: &mut AHashSet<&'a str>,
     ctx: BackendTry<'_>,
 ) -> Option<Response<BoxBody>> {
     let BackendTry {
@@ -428,7 +561,7 @@ async fn try_backends(
     for backend in backends {
         let url = &backend.url;
 
-        if !already_checked.insert(url.clone()) {
+        if !already_checked.insert(url) {
             continue;
         }
 
@@ -471,16 +604,42 @@ async fn try_forward_to_backend(
     uri: &Uri,
     headers: &hyper::HeaderMap,
 ) -> Result<Response<BoxBody>, ForwardError> {
-    let uri_backend: Uri = backend
-        .parse()
+    // PERF: cache parsed URIs per worker — the configured backend URL is
+    // the same string on every request, so re-parsing it each time was
+    // pure waste. The map stays bounded by the number of distinct
+    // configured backends.
+    let uri_backend: Arc<Uri> = match BACKEND_URI_CACHE.with(|c| c.borrow().get(backend).cloned()) {
+        Some(u) => u,
+        None => {
+            let parsed: Uri = backend
+                .parse()
+                .map_err(|_| ForwardError::AllBackendsFailed)?;
+            let arc = Arc::new(parsed);
+            BACKEND_URI_CACHE
+                .with(|c| c.borrow_mut().insert(backend.to_string(), Arc::clone(&arc)));
+            arc
+        }
+    };
+
+    // PERF: build the outgoing URI with a builder instead of cloning the
+    // whole incoming Uri only to overwrite two of its three fields.
+    // Same semantics as before: scheme/authority come from the backend
+    // URL (left unset when absent, exactly like the old field overwrite),
+    // path_and_query comes from the request; a missing pq fails here just
+    // as `Uri::from_parts` used to fail it.
+    let mut uri_builder = Uri::builder();
+    if let Some(s) = uri_backend.scheme() {
+        uri_builder = uri_builder.scheme(s.clone());
+    }
+    if let Some(a) = uri_backend.authority() {
+        uri_builder = uri_builder.authority(a.clone());
+    }
+    if let Some(pq) = uri.path_and_query() {
+        uri_builder = uri_builder.path_and_query(pq.clone());
+    }
+    let full_uri = uri_builder
+        .build()
         .map_err(|_| ForwardError::AllBackendsFailed)?;
-
-    let mut parts = uri.clone().into_parts();
-    parts.scheme = uri_backend.scheme().cloned();
-    parts.authority = uri_backend.authority().cloned();
-    parts.path_and_query = uri.path_and_query().cloned();
-
-    let full_uri = Uri::from_parts(parts).map_err(|_| ForwardError::AllBackendsFailed)?;
     let mut builder = Request::builder().method(method.clone()).uri(full_uri);
 
     // SECURITY/CORRECTNESS FIX: previously only excluded "Host" here —

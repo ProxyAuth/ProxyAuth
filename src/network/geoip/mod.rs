@@ -592,9 +592,34 @@ fn store() -> Option<&'static Store> {
 /// Returns an `Arc` so cached results are shared with zero cloning;
 /// field access via `geo.asn` etc. derefs transparently.
 pub fn lookup(ip: IpAddr) -> std::sync::Arc<GeoInfo> {
+    // PERF: one-entry thread-local cache in front of the global DashMap.
+    // A hot IP (a single client hammering the proxy, a whole fleet behind
+    // one address, any load test) repeats the same lookup thousands of
+    // times per second per worker; every repeat used to take a read lock
+    // on the DashMap's shared shard, bouncing the same cache line across
+    // all workers. The thread-local answers the repeat with a comparison
+    // and an Arc clone — no lock, no shared line. Staleness semantics are
+    // unchanged: the global cache is never invalidated per entry either
+    // (it is only cleared wholesale when full), and pending-PTR results
+    // are excluded from both caches below, exactly as before.
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<(IpAddr, std::sync::Arc<GeoInfo>)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    if let Some(hit) = LAST.with(|c| {
+        c.borrow()
+            .as_ref()
+            .filter(|(cached_ip, _)| *cached_ip == ip)
+            .map(|(_, arc)| std::sync::Arc::clone(arc))
+    }) {
+        return hit;
+    }
+
     // Fast path: cached lookup for repeat IPs (shared Arc, no clone).
     if let Some(cached) = cache().get(&ip) {
-        return std::sync::Arc::clone(&cached);
+        let arc = std::sync::Arc::clone(&cached);
+        LAST.with(|c| *c.borrow_mut() = Some((ip, std::sync::Arc::clone(&arc))));
+        return arc;
     }
 
     let (info, cacheable) = resolve_info(ip);
@@ -611,6 +636,7 @@ pub fn lookup(ip: IpAddr) -> std::sync::Arc<GeoInfo> {
         cache().clear();
     }
     cache().insert(ip, std::sync::Arc::clone(&entry));
+    LAST.with(|c| *c.borrow_mut() = Some((ip, std::sync::Arc::clone(&entry))));
 
     entry
 }

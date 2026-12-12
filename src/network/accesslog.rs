@@ -128,10 +128,25 @@ impl LogContext {
     pub fn set_user(req: &HttpRequest, username: &str, token_id: &str) {
         let mut ext = req.extensions_mut();
         let entry = ext.get_mut::<LogContext>();
-        let (u, t) = (
-            (!username.is_empty()).then(|| username.to_string()),
-            (!token_id.is_empty()).then(|| token_id.to_string()),
-        );
+        // PERF: only materialize the identity strings when the access-log
+        // format actually renders [username]/[token_id]. Nothing outside
+        // the formatter (`emit`) reads them, so formats without those
+        // fields skip two String allocations per request.
+        //
+        // Before `init()` compiles the format (tests, early startup) there
+        // is no compiled format to gate against — store unconditionally so
+        // the context stays correct; production always inits first, so the
+        // gating still applies on the hot path.
+        let (u, t) = match REQUIRED.get() {
+            None => (
+                (!username.is_empty()).then(|| username.to_string()),
+                (!token_id.is_empty()).then(|| token_id.to_string()),
+            ),
+            Some(fields) => (
+                (fields.username && !username.is_empty()).then(|| username.to_string()),
+                (fields.token_id && !token_id.is_empty()).then(|| token_id.to_string()),
+            ),
+        };
         match entry {
             Some(ctx) => {
                 ctx.username = u;
@@ -300,6 +315,12 @@ pub struct RequiredFields {
     /// True when any `[geo_*]` field is present in the compiled format;
     /// gates the per-request GeoIP lookup in `emit`.
     pub geo: bool,
+    /// True when the format renders `[username]` / `[token_id]`.
+    /// Gates the per-request identity String allocations in `set_user`:
+    /// both fields are consumed solely by the log formatter, so a format
+    /// without them pays zero allocation per request.
+    pub username: bool,
+    pub token_id: bool,
 }
 
 static REQUIRED: OnceLock<RequiredFields> = OnceLock::new();
@@ -636,6 +657,8 @@ pub fn init(config: &AppConfig) {
                 | Field::GeoCity
                 | Field::GeoCountry
                 | Field::GeoHostname => req.geo = true,
+                Field::Username => req.username = true,
+                Field::TokenId => req.token_id = true,
                 _ => {}
             }
         }
@@ -933,8 +956,21 @@ fn emit(
         return;
     }
 
-    // Roughly the length of a rendered line, to avoid regrowing.
-    let mut line = String::with_capacity(160);
+    // PERF: reuse a per-thread buffer instead of heap-allocating a fresh
+    // String for every request. The buffer is taken out of the pool, used,
+    // and put back at the end of this function — nothing outlives it, and
+    // a panic in between only costs the buffer (the pool refills next time).
+    thread_local! {
+        static LINE_POOL: std::cell::RefCell<Option<String>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    let mut line = LINE_POOL
+        .with(|p| p.borrow_mut().take())
+        .unwrap_or_else(|| String::with_capacity(256));
+    // The pooled buffer still holds the previous request's line: clear it
+    // (capacity is kept) or every line would be appended on top of all
+    // previous ones — quadratic log growth under load.
+    line.clear();
 
     // Compute the GeoIP lookup once per request, only if any geo field is present.
     let geo = if required_fields().geo {
@@ -1011,6 +1047,14 @@ fn emit(
     {
         writers.write(log_file, &line);
     }
+
+    // Return the buffer to the thread-local pool for the next request.
+    LINE_POOL.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.is_none() {
+            *p = Some(line);
+        }
+    });
 }
 
 /// Appends the local time (`%Y-%m-%d %H:%M:%S`).
