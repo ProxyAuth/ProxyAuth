@@ -183,8 +183,8 @@ pub fn check_date_token_secs(
         return Err(DateTokenError);
     }
 
-    let expire_time = Timestamp::from_second(expire_epoch.min(i64::MAX as u64) as i64)
-        .map_err(|_| {
+    let expire_time =
+        Timestamp::from_second(expire_epoch.min(i64::MAX as u64) as i64).map_err(|_| {
             warn!("[{}] invalid expiration timestamp: {}", ip, expire_epoch);
             DateTokenError
         })?;
